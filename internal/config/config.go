@@ -20,7 +20,7 @@ var policyName = regexp.MustCompile(`^[a-z][a-z0-9._/-]{0,39}$`)
 
 const (
 	DefaultIdleTimeout    = 15 * time.Minute
-	ProviderPromptVersion = "v2"
+	ProviderPromptVersion = "v3-model-first"
 )
 
 const (
@@ -39,6 +39,9 @@ type Settings struct {
 	Provider            string        `config:"provider.name"`
 	ProviderModel       string        `config:"provider.model"`
 	ProviderTimeout     time.Duration `config:"provider.timeout"`
+	ProviderBaseURL     string        `config:"provider.base_url"`
+	ProviderKeyEnv      string        `config:"provider.api_key_env"`
+	ReasoningEffort     string        `config:"provider.reasoning_effort"`
 	OllamaContextTokens int           `config:"ollama.context_tokens"`
 	OllamaOutputTokens  int           `config:"ollama.output_tokens"`
 	OllamaKeepAlive     time.Duration `config:"ollama.keep_alive"`
@@ -71,7 +74,8 @@ func Default() Settings {
 		CacheMaxRecords:     DefaultCacheMaxRecords,
 		CacheMaxBytes:       DefaultCacheMaxBytes,
 		CacheMaxAge:         DefaultCacheMaxAge,
-		Provider:            "deterministic",
+		Provider:            "auto",
+		ReasoningEffort:     "lowest",
 		ProviderTimeout:     8 * time.Second,
 		OllamaContextTokens: 4096,
 		OllamaOutputTokens:  256,
@@ -93,7 +97,7 @@ func Default() Settings {
 		ScopeMode:           "auto",
 		CandidateCount:      3,
 		LearningEnabled:     true,
-		Version:             "default",
+		Version:             "default-model-first-v1",
 	}
 }
 
@@ -189,8 +193,8 @@ func Parse(content []byte, path string) (settings Settings, resultErr error) {
 			return Settings{}, fmt.Errorf("invalid config %s: provider.name must be a string", path)
 		}
 		settings.Provider = unquote(value)
-		if settings.Provider != "deterministic" && settings.Provider != "deterministic-baseline" && settings.Provider != "ollama" && settings.Provider != "openai" {
-			return Settings{}, fmt.Errorf("invalid config %s: provider.name must be deterministic, deterministic-baseline, ollama, or openai", path)
+		if !ValidProvider(settings.Provider) {
+			return Settings{}, fmt.Errorf("invalid config %s: unsupported provider.name", path)
 		}
 	}
 	if value, ok := values["provider.model"]; ok {
@@ -249,11 +253,19 @@ func Parse(content []byte, path string) (settings Settings, resultErr error) {
 			return Settings{}, fmt.Errorf("invalid config %s: provider.fallback must be deterministic or none", path)
 		}
 	}
-	if (settings.Provider == "ollama" || settings.Provider == "openai") && settings.ProviderModel == "" {
-		return Settings{}, fmt.Errorf("invalid config %s: provider.model is required for %s", path, settings.Provider)
+	for key, target := range map[string]*string{"provider.base_url": &settings.ProviderBaseURL, "provider.api_key_env": &settings.ProviderKeyEnv, "provider.reasoning_effort": &settings.ReasoningEffort} {
+		if value, ok := values[key]; ok {
+			if !quoted(value) {
+				return Settings{}, fmt.Errorf("%s must be a string", key)
+			}
+			*target = unquote(value)
+		}
 	}
-	if settings.Provider == "openai" && settings.ProviderFallback != "none" {
-		return Settings{}, fmt.Errorf("invalid config %s: provider.fallback must be none for openai", path)
+	if err := validateProvider(settings); err != nil {
+		return Settings{}, err
+	}
+	if settings.Provider != "auto" && settings.Provider != "deterministic" && settings.Provider != "deterministic-baseline" && settings.ProviderModel == "" {
+		return Settings{}, fmt.Errorf("invalid config %s: provider.model is required for %s", path, settings.Provider)
 	}
 	if value, ok := values["grounding.ambiguity"]; ok {
 		if !quoted(value) {

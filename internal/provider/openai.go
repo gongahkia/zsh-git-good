@@ -29,10 +29,23 @@ type OpenAI struct {
 	client     *http.Client
 	apiKey     func() string
 	retryDelay time.Duration
+	effort     string
 }
 
 func NewOpenAI(model string, timeout time.Duration) (*OpenAI, error) {
 	return newOpenAI(DefaultOpenAIURL, model, timeout, func() string { return os.Getenv("OPENAI_API_KEY") })
+}
+
+func NewConfiguredOpenAI(settings config.Settings) (*OpenAI, error) {
+	keyEnv := settings.ProviderKeyEnv
+	if keyEnv == "" {
+		keyEnv = "OPENAI_API_KEY"
+	}
+	backend, err := newOpenAI(DefaultOpenAIURL, settings.ProviderModel, settings.ProviderTimeout, func() string { return os.Getenv(keyEnv) })
+	if err == nil {
+		backend.effort = openAIEffort(settings.ProviderModel, settings.ReasoningEffort)
+	}
+	return backend, err
 }
 
 func newOpenAI(baseURL, model string, timeout time.Duration, apiKey func() string) (*OpenAI, error) {
@@ -46,11 +59,11 @@ func newOpenAI(baseURL, model string, timeout time.Duration, apiKey func() strin
 	if timeout <= 0 || apiKey == nil {
 		return nil, fmt.Errorf("OpenAI timeout and credential source are required")
 	}
-	return &OpenAI{baseURL: strings.TrimRight(baseURL, "/"), model: model, client: &http.Client{Timeout: timeout}, apiKey: apiKey, retryDelay: 100 * time.Millisecond}, nil
+	return &OpenAI{baseURL: strings.TrimRight(baseURL, "/"), model: model, client: privateHTTPClient(timeout), apiKey: apiKey, retryDelay: 100 * time.Millisecond, effort: openAIEffort(model, "lowest")}, nil
 }
 
 func (openai *OpenAI) Metadata() Metadata {
-	return Metadata{Name: "openai", Model: openai.model, Quantization: "provider_managed", Runtime: "openai-cloud", PromptVersion: config.ProviderPromptVersion, Settings: map[string]string{"endpoint": "api.openai.com", "store": "false", "stream": "false", "max_prompt_bytes": fmt.Sprint(MaxPromptBytes), "max_response_bytes": fmt.Sprint(MaxResponseBytes), "max_retries": "1"}}
+	return Metadata{Name: "openai", Model: openai.model, Quantization: "provider_managed", Runtime: "openai-cloud", PromptVersion: config.ProviderPromptVersion, Settings: map[string]string{"endpoint": "api.openai.com", "store": "false", "stream": "false", "reasoning_effort": openai.effort, "max_prompt_bytes": fmt.Sprint(MaxPromptBytes), "max_response_bytes": fmt.Sprint(MaxResponseBytes), "max_retries": "1"}}
 }
 
 func (openai *OpenAI) Generate(ctx context.Context, request Request) (Response, error) {
@@ -109,6 +122,9 @@ func (openai *OpenAI) generateOnce(ctx context.Context, prompt, key string) (Res
 		"stream":            false,
 		"max_output_tokens": 256,
 		"text":              map[string]any{"format": map[string]any{"type": "json_schema", "name": "commit_candidates", "strict": true, "schema": responseSchema()}},
+	}
+	if openai.effort != "" {
+		body["reasoning"] = map[string]string{"effort": openai.effort}
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {

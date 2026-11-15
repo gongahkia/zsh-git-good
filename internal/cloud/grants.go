@@ -56,7 +56,13 @@ func New(dataDir string) (*Store, error) {
 
 func (store *Store) Path() string { return store.path }
 
-func ValidProvider(provider string) bool { return provider == "openai" }
+func ValidProvider(provider string) bool {
+	switch provider {
+	case "openai", "anthropic", "openai-compatible", "codex", "claude-code", "opencode":
+		return true
+	}
+	return false
+}
 
 func ValidClass(class ContextClass) bool { return allowedClasses[class] }
 

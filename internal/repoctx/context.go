@@ -16,6 +16,7 @@ import (
 
 	"github.com/gongahkia/zsh-git-good/internal/activity"
 	"github.com/gongahkia/zsh-git-good/internal/cloud"
+	"github.com/gongahkia/zsh-git-good/internal/config"
 	"github.com/gongahkia/zsh-git-good/internal/gitstate"
 )
 
@@ -45,7 +46,7 @@ type Budget struct {
 }
 
 func budgetFor(provider string) (Budget, error) {
-	if provider != "deterministic" && provider != "deterministic-baseline" && provider != "ollama" && provider != "openai" {
+	if !config.ValidProvider(provider) {
 		return Budget{}, fmt.Errorf("unsupported context provider %q", provider)
 	}
 	budget := Budget{
@@ -61,7 +62,7 @@ func budgetFor(provider string) (Budget, error) {
 		Activity:     512,
 		Total:        32 * 1024,
 	}
-	if provider == "ollama" || provider == "openai" {
+	if provider != "deterministic" && provider != "deterministic-baseline" {
 		budget.Total = 12 * 1024
 	}
 	return budget, nil

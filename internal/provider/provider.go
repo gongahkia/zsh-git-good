@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gongahkia/zsh-git-good/internal/candidate"
+	"github.com/gongahkia/zsh-git-good/internal/cloud"
 	"github.com/gongahkia/zsh-git-good/internal/config"
 	"github.com/gongahkia/zsh-git-good/internal/repoctx"
 )
@@ -66,6 +67,8 @@ type Provider interface {
 
 func New(settings config.Settings) (Provider, error) {
 	switch settings.Provider {
+	case "auto":
+		return Auto{settings: settings, baseURL: DefaultOllamaURL}, nil
 	case "deterministic-baseline":
 		return Deterministic{Baseline: true}, nil
 	case "deterministic":
@@ -73,23 +76,24 @@ func New(settings config.Settings) (Provider, error) {
 	case "ollama":
 		return NewConfiguredOllama(DefaultOllamaURL, settings)
 	case "openai":
-		return NewOpenAI(settings.ProviderModel, settings.ProviderTimeout)
+		return NewConfiguredOpenAI(settings)
+	case "anthropic", "openai-compatible":
+		return NewRemote(settings)
+	case "codex", "claude-code", "opencode":
+		return NewHarness(settings)
 	default:
 		return nil, fmt.Errorf("unsupported provider %q", settings.Provider)
 	}
 }
 
 func Fallback(settings config.Settings) Provider {
-	if IsCloud(settings.Provider) {
-		return nil
-	}
-	if settings.ProviderFallback == "deterministic" && settings.Provider != "deterministic" {
+	if settings.ProviderFallback == "deterministic" && settings.Provider != "deterministic" && settings.Provider != "deterministic-baseline" {
 		return Deterministic{}
 	}
 	return nil
 }
 
-func IsCloud(name string) bool { return name == "openai" }
+func IsCloud(name string) bool { return cloud.ValidProvider(name) }
 
 func (value Candidate) Valid() bool {
 	if !messageType.MatchString(value.Type) || value.Subject == "" || len(value.EvidenceIDs) == 0 || len(value.EvidenceIDs) > 8 {
