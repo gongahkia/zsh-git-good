@@ -16,7 +16,7 @@
 <p align="center">
   <img alt="Go 1.26+" src="https://img.shields.io/badge/go-1.26%2B-00ADD8?style=flat-square">
   <img alt="Zsh 5.0.8+" src="https://img.shields.io/badge/zsh-5.0.8%2B-89e051?style=flat-square">
-  <img alt="Local model first" src="https://img.shields.io/badge/default-local%20model%20first-2e7d32?style=flat-square">
+  <img alt="Local deterministic default" src="https://img.shields.io/badge/default-local%20deterministic-2e7d32?style=flat-square">
 </p>
 
 `zsh-git-good` prepares commit-message candidates from your staged Git changes
@@ -33,10 +33,25 @@ git commit -m 'chore(cache): update 2 staged files'
 ```
 
 **Prepare, review, then commit.** Accepting a suggestion fills the shell buffer.
-The plugin never stages files or executes a commit. The default `auto` provider tries the smallest already installed local Ollama
-model, then uses deterministic generation as fallback. Cloud APIs and coding-agent
-CLIs require explicit selection and a context grant. A model or account is optional;
-there is no telemetry or cross-device sync.
+The plugin never stages files or executes a commit. The default provider is local
+and deterministic; Ollama and OpenAI require explicit configuration. Normal use
+requires no model, API key, account, telemetry, or cross-device sync.
+
+### Expanded provider support
+
+This update supersedes the provider-default and fallback descriptions elsewhere
+in this README. The current default is `auto`, which tries an installed local
+Ollama text model before deterministic fallback.
+
+Explicit providers include `ollama`, `openai`, `anthropic`,
+`openai-compatible`, `codex`, `claude-code`, and `opencode`, including
+`opencode/big-pickle`. API keys come from environment variables; harnesses use
+native CLI authentication. Remote providers require separate context grants.
+
+Reasoning uses the lowest mapped setting where supported. Big Pickle uses its
+native setting; a lower-effort control has not been verified. Live authenticated
+provider compatibility remains unverified. See [provider configuration and
+examples](docs/PROVIDERS.md) for setup, fallback controls, and limitations.
 
 ## Contents
 
@@ -166,7 +181,7 @@ execution in your hands.
 | keep typing independent of inference | preparing candidates in the daemon and performing only a bounded lookup from the strategy |
 | follow repository conventions | validating declarative type/scope, path mapping, line-length, capitalization, and body policies |
 | inspect why a message was proposed or withheld | exposing context metadata, grounding results, provider provenance, and actionable diagnostics |
-| keep normal use local | trying an installed local model first, with deterministic fallback and explicitly selected remote providers |
+| keep normal use local | using deterministic generation by default, with separately configured local/cloud providers |
 | tune or temporarily stop suggestions | offering validated preferences, explicit feedback, disable/enable, and expiring snoozes |
 | recover from installation or configuration mistakes | recording managed changes with backups, conservative repair, and undo |
 
@@ -185,7 +200,7 @@ or install a separate terminal renderer.
    index keeps the real index unchanged.
 3. **Prepare bounded context and candidates.** Background generation compiles
    staged metadata and selected staged content, applies redaction, then invokes
-   the configured provider. The deterministic fallback uses conservative
+   the configured provider. The default deterministic provider uses conservative
    metadata and textual facts. Optional provider output is treated as untrusted.
 4. **Validate before publication.** Grounding checks evidence references and
    unsupported claims; repository policy and optional local style learning rank
@@ -300,7 +315,7 @@ Stopping the daemon alone is temporary: the next enabled prompt can start it.
 | Plugin is inactive | Load zsh-autosuggestions first and run `doctor --check` in a fresh shell. |
 | Candidates exist but the typed prefix has no match | Inspect `suggest --cwd . --buffer 'git commit -m prefix' --json`; typing does not request a new generation. |
 | Suggestions remain hidden | Check disable/snooze state, index conflicts, unsupported command syntax, and any required-body policy. |
-| Optional provider fails | Inspect `doctor --json`, provider settings, model availability, and the configured fallback; remote providers require a grant; deterministic fallback is enabled by default. |
+| Optional provider fails | Inspect `doctor --json`, provider settings, model availability, and the configured fallback; OpenAI requires a grant and has no fallback. |
 
 The typing strategy stays quiet on failure. Administrative commands distinguish
 pending generation, stale state, unmatched prefixes, provider errors, and
@@ -327,10 +342,9 @@ max_bytes = 33554432
 max_age = "168h"
 
 [provider]
-name = "auto"
+name = "deterministic"
 timeout = "8s"
 fallback = "deterministic"
-reasoning_effort = "lowest"
 
 [grounding]
 ambiguity = "conservative"
@@ -384,34 +398,10 @@ cannot guarantee detection of every secret.
 
 | Provider | Requirements and behavior | Validation boundary |
 | --- | --- | --- |
-| `auto` | Default; tries the smallest installed loopback Ollama model, then deterministic fallback. | Selection is automatic, not a model-quality recommendation. |
-| `ollama` | Explicit installed local model; no automatic download. | Loopback mock contracts; historical small-model qualification failed. |
-| `openai`, `anthropic` | Selected model, environment API key, and provider-specific grant. | Mock HTTP contracts; live accounts and quality are unverified. |
-| `openai-compatible` | Explicit HTTPS base URL, model, key environment variable, and grant. | Strict Chat Completions contract; endpoints must support structured JSON. |
-| `codex`, `claude-code`, `opencode` | Installed CLI, selected model, native login or supported credential, and separate grant. | Mock process contracts; live authenticated sessions are unverified. |
-| `deterministic`, `deterministic-baseline` | Offline controls; deterministic is the normal fallback. | Covered by deterministic regression and evaluation checks. |
-
-Reasoning defaults to the lowest mapped setting: disabled thinking for Ollama and
-Anthropic, model-specific effort for OpenAI/Codex, and low effort for Claude Code.
-OpenCode uses a model variant where supported. Big Pickle has no advertised effort
-control; its native setting applies. See [provider details](docs/PROVIDERS.md).
-
-For example, use Big Pickle through an existing OpenCode installation:
-
-```zsh
-zsh-git-good setup customize \
-  --set provider.name=opencode \
-  --set provider.model=opencode/big-pickle \
-  --set provider.timeout=30s \
-  --set provider.fallback=deterministic
-zsh-git-good cloud preview --provider opencode --cwd . --json
-zsh-git-good cloud grant opencode --classes staged_diff,repository_context --confirm
-```
-
-OpenCode's current free-tier models require OpenCode itself. Its documented Big
-Pickle free-period policy permits using submitted data to improve the model;
-review [the provider policy](https://opencode.ai/docs/console/models/#privacy)
-before granting private repository context.
+| `deterministic` | Default; uses staged metadata and conservative textual facts, without a model or network. | Covered by the deterministic regression/evaluation path. |
+| `deterministic-baseline` | Frozen metadata-template control for comparisons. | Useful for reproducible evaluation; not a separate interactive frontend. |
+| `ollama` | Explicit model selection and an already available runtime at `http://127.0.0.1:11434`; no automatic model pull. | Documented small-model trials failed their local gate; model usefulness is not established by mock tests. |
+| `openai` | Explicit model, environment credential, and provider-specific context grant; `fallback = "none"`. | Mock contract coverage; live compatibility and quality remain unverified. |
 
 For Ollama, configure an already installed model:
 
@@ -429,15 +419,14 @@ cold_timeout = "30s"
 keep_alive = "5m"
 ```
 
-For OpenAI, select a model available to your account:
+For OpenAI, select a model available to your account and disable fallback:
 
 ```toml
 [provider]
 name = "openai"
 model = "your-openai-model"
 timeout = "8s"
-fallback = "deterministic"
-reasoning_effort = "lowest"
+fallback = "none"
 ```
 
 Then provide the credential in the environment and explicitly review/grant
@@ -452,9 +441,8 @@ zsh-git-good cloud revoke openai
 ```
 
 Preview inspects bounded categories. A grant replaces the complete set of
-allowed classes. Direct API requests recheck permission and the exact staged state. Harnesses
-check before launch, while running, and before accepting output; their transports
-manage internal retries. Revocation invalidates cloud-derived cache records. OpenAI requests are
+allowed classes. Each HTTP attempt rechecks permission and the exact staged
+state. Revocation invalidates cloud-derived cache records. Requests are
 non-streaming with `store: false`; that setting is not a guarantee about all
 provider-side data handling. Credentials are read at request time and are not
 stored in configuration, prompts, or candidate records. See
@@ -684,9 +672,9 @@ require neither model downloads nor cloud generation. See
 ## License and release status
 
 This repository contains an RC1-quality V1 implementation and local release
-preparation tooling. Model-first selection uses deterministic fallback, whose
-behavior has regression coverage. Documented Ollama trials did not pass their
-local evaluation gate; remote API and CLI adapters have mock contract coverage. Cross-compilation and local checks do not
+preparation tooling. The deterministic provider is the validated default.
+Documented Ollama trials did not pass their local evaluation gate, and OpenAI
+has mock contract coverage only. Cross-compilation and local checks do not
 establish hosted CI success, public distribution, or live-provider usefulness.
 
 No project license has been selected, and the repository has no `LICENSE` file.
