@@ -10,13 +10,13 @@ setup, diagnostic, and test facilities only. `compose` is an explicit,
 secondary editor utility in the same product; it is not an interactive
 frontend or a commit executor. `evaluate` is an offline administrative harness,
 not an alternative commit-message workflow. The
-staged-facts deterministic provider remains the default; the unchanged metadata-template provider is the comparison oracle. An explicitly
-selected existing local Ollama runtime can generate structured candidates from
-bounded staged-only context; mocked contracts and a live development evaluation
-exist, but the three tested Qwen candidates were rejected on this host and no
-Ollama model is recommended. An explicitly selected OpenAI adapter
-also has mock-only contract validation; it is default-deny until a user grants
-the exact cloud context classes and has no live-provider claim on this host.
+default `auto` provider tries an already installed local Ollama model before
+staged-facts deterministic fallback. The unchanged metadata-template provider
+is the comparison oracle. Existing local Ollama runtimes can generate from
+bounded staged-only context; historical Qwen trials failed their host's gate.
+OpenAI, Anthropic, compatible APIs, Codex, Claude Code and OpenCode have mock
+contract validation. Each remote adapter is default-deny until the user grants
+its exact context classes; live compatibility and model quality are unverified.
 
 ## Product decisions
 
@@ -27,11 +27,12 @@ The following are implemented or settled product decisions:
   be reused. A future managed tiny local model requires a signed manifest and
   explicit consent; no such production distribution is configured. There is no
   silent local-to-cloud fallback.
-- OpenAI requires an explicit, private, provider-specific replacement grant for
-  selected versioned context classes, then current staged-state revalidation
-  before each request. It uses no automatic fallback; revocation rejects cached
-  cloud results before rendering. The adapter requests `store: false`, which is
-  not a claim about all provider-side data handling.
+- Remote APIs and harnesses require an explicit private grant per provider for
+  selected versioned context classes. Direct APIs check staged state before
+  transfer; harnesses check before launch, during execution and before accepting
+  output. Deterministic fallback is local and configurable. Revocation rejects
+  cloud cache records. OpenAI requests `store: false`, which is not a statement
+  about every provider's data handling.
 - Activity collection is disabled by default and has a user-only grant,
   user-configurable memory-only retention, per-repository/worktree isolation,
   TTL, redaction, and bounded derived-signal context. Granted Zsh hooks record

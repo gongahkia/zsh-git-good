@@ -68,7 +68,7 @@ type Provider interface {
 func New(settings config.Settings) (Provider, error) {
 	switch settings.Provider {
 	case "auto":
-		return Auto{settings: settings, baseURL: DefaultOllamaURL}, nil
+		return &Auto{settings: settings, baseURL: DefaultOllamaURL}, nil
 	case "deterministic-baseline":
 		return Deterministic{Baseline: true}, nil
 	case "deterministic":

@@ -824,5 +824,8 @@ func daemonGit(t *testing.T, cwd string, arguments ...string) {
 func deterministicSettings() config.Settings {
 	settings := config.Default()
 	settings.Provider = "deterministic"
+	if loaded, err := config.Load(); err == nil {
+		settings.Version = loaded.Version
+	}
 	return settings
 }

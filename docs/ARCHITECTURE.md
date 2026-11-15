@@ -38,7 +38,8 @@ IPC is a length-prefixed, versioned JSON request/reply protocol with a 16 KiB re
 An `observe` request snapshots the repository, bounds active repositories, and deduplicates a job by fingerprint. A new fingerprint for the same repository/worktree cancels the old job. Generation concurrency is bounded. Before publishing, the worker snapshots the same worktree again and discards a mismatched result. Candidate records are written to a private temporary file, synced, closed, and atomically renamed into a content-addressed cache file. A cold daemon loads a matching on-disk record rather than regenerating it.
 
 Candidate storage is bounded by a validated user configuration: 512 records,
-32 MiB, and seven days by default. Startup and every publication deterministically
+32 MiB, and seven days by default. Deterministic fallback records expire after
+at most 30 seconds so a later observation can retry a recovered model. Startup and every publication deterministically
 remove malformed, expired, and oldest over-capacity records; lookup also removes
 an expired record. `status --json` reports current cache size and cumulative
 expired, corrupt, capacity, and stale-result removals without exposing candidate
@@ -83,6 +84,21 @@ existing shell-safe candidate form, and applies the same pre/post-publication
 fingerprint checks. The strategy and lookup paths do not compile context,
 invoke a provider, or wait for inference.
 
+The primary provider is model-first: `auto` discovers the smallest installed
+model in an existing loopback Ollama runtime. Explicitly selected remote APIs
+and CLI harnesses use the same background provider interface, never the typing
+path. Every model provider can use deterministic fallback; fallback records
+contain `fallback_from` metadata and no cloud provenance. Grant changes also
+invalidate fallback records so the next observation can try the model.
+
+Codex, Claude Code, and OpenCode run with literal executable arguments, stdin
+prompts, bounded stdout, discarded stderr, private temporary working directories,
+and CLI-specific tool/session restrictions. Native credential stores stay under
+the CLI's control. A deadline or withdrawn grant/current-state proof terminates
+the process group; decoding and grounding still run before publication. OpenCode
+requires the v2 CLI and uses its standalone/in-memory session path. See
+[PROVIDERS.md](PROVIDERS.md) for compatibility and authentication limits.
+
 The OpenAI transport is an explicit exception to local-only inference, not a
 fallback route. A user-private provider-specific grant selects a complete set
 of versioned context classes. The daemon maps that grant to an already-redacted
@@ -92,8 +108,9 @@ cloud provenance hashes the selected class policy, staged context identity, and
 selected prompt. It then rechecks both grant and exact staged identity before
 each HTTP attempt. It sends a non-streaming structured request with
 `store: false` and permits only one retry, after another staged-state check.
-No grant, changed/revoked grant, missing credential, cancellation, outage, or
-malformed response produces no cloud candidate. Lookup reloads the grant before
+A denied or changed/revoked grant, missing credential, cancellation, outage, or
+malformed response produces no cloud candidate; an enabled deterministic fallback
+can produce an independent local candidate. Lookup reloads the grant before
 serving a cloud record, so revocation cannot render an old cloud-derived result.
 The Zsh strategy still has no network operation. [CLOUD.md](CLOUD.md) documents
 the preview and controls.
@@ -120,7 +137,7 @@ configuration precedence.
 
 ## Deterministic provider and parser
 
-The default deterministic provider combines bounded staged path/status metadata
+The deterministic fallback provider combines bounded staged path/status metadata
 with the compiler's bounded redacted staged patch. It recognizes literal
 Go/JavaScript dependency-version changes and declaration-like added lines,
 then proposes named file operations and an overall summary. These textual

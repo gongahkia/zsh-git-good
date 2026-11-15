@@ -120,7 +120,7 @@ func (openai *OpenAI) generateOnce(ctx context.Context, prompt, key string) (Res
 		"input":             prompt,
 		"store":             false,
 		"stream":            false,
-		"max_output_tokens": 256,
+		"max_output_tokens": 512,
 		"text":              map[string]any{"format": map[string]any{"type": "json_schema", "name": "commit_candidates", "strict": true, "schema": responseSchema()}},
 	}
 	if openai.effort != "" {
@@ -152,6 +152,7 @@ func (openai *OpenAI) generateOnce(ctx context.Context, prompt, key string) (Res
 		return Response{}, retryableStatus(response.StatusCode), fmt.Errorf("OpenAI response status %d", response.StatusCode)
 	}
 	var decoded struct {
+		Status string `json:"status"`
 		Output []struct {
 			Content []struct {
 				Type string `json:"type"`
@@ -161,6 +162,9 @@ func (openai *OpenAI) generateOnce(ctx context.Context, prompt, key string) (Res
 	}
 	if err := json.Unmarshal(content, &decoded); err != nil {
 		return Response{}, false, fmt.Errorf("decode OpenAI response: %w", err)
+	}
+	if decoded.Status != "" && decoded.Status != "completed" {
+		return Response{}, false, fmt.Errorf("OpenAI generation is incomplete")
 	}
 	text := ""
 	for _, output := range decoded.Output {

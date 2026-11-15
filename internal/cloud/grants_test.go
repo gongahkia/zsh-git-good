@@ -62,3 +62,29 @@ func TestGrantsFailClosedForInvalidOrNonPrivateRecords(t *testing.T) {
 		t.Fatal("non-private record accepted")
 	}
 }
+
+func TestAPIAndHarnessGrantsRemainIndependent(t *testing.T) {
+	store, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"openai", "anthropic", "openai-compatible", "codex", "claude-code", "opencode"}
+	for _, name := range names {
+		grant, err := store.Grant(name)
+		if err != nil || len(grant.Classes) != 0 {
+			t.Fatalf("%s inherited another grant: %+v %v", name, grant, err)
+		}
+		if _, err := store.Set(name, []ContextClass{StagedDiff}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Revoke("codex"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		grant, err := store.Grant(name)
+		if err != nil || (len(grant.Classes) == 0) != (name == "codex") {
+			t.Fatalf("revocation crossed provider boundaries: %s %+v %v", name, grant, err)
+		}
+	}
+}

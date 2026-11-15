@@ -61,7 +61,7 @@ func Isolate() (func(), error) {
 	// writes outside their temporary repositories, even with a private HOME.
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(key, "GIT_") || strings.HasPrefix(key, "ZSH_GIT_GOOD_") || key == "ZDOTDIR" || key == "OPENAI_API_KEY" {
+		if strings.HasPrefix(key, "GIT_") || strings.HasPrefix(key, "ZSH_GIT_GOOD_") || key == "ZDOTDIR" || key == "OPENAI_API_KEY" || key == "ANTHROPIC_API_KEY" || key == "CODEX_API_KEY" || key == "OPENCODE_API_KEY" || key == "ANTHROPIC_AUTH_TOKEN" || key == "CLAUDE_CODE_OAUTH_TOKEN" || key == "CODEX_HOME" || key == "CLAUDE_CONFIG_DIR" {
 			remember(key)
 			if err := os.Unsetenv(key); err != nil {
 				return nil, err

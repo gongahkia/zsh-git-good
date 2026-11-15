@@ -28,8 +28,14 @@ func NewHarness(settings config.Settings) (*Harness, error) {
 
 func (backend *Harness) Metadata() Metadata {
 	effort := "low"
-	if backend.settings.Provider == "opencode" && openAIEffort(filepath.Base(backend.settings.ProviderModel), "lowest") == "" && !strings.Contains(backend.settings.ProviderModel, "claude") {
-		effort = "model-default-no-advertised-control"
+	if backend.settings.Provider == "opencode" {
+		effort = openAIEffort(filepath.Base(backend.settings.ProviderModel), backend.settings.ReasoningEffort)
+		if effort == "" && strings.Contains(backend.settings.ProviderModel, "claude") {
+			effort = "low"
+		}
+		if effort == "" {
+			effort = "model-default-no-advertised-control"
+		}
 	}
 	if backend.settings.Provider == "codex" {
 		effort = openAIEffort(backend.settings.ProviderModel, backend.settings.ReasoningEffort)
@@ -37,7 +43,11 @@ func (backend *Harness) Metadata() Metadata {
 			effort = "low"
 		}
 	}
-	return Metadata{Name: backend.settings.Provider, Model: backend.settings.ProviderModel, Runtime: "cli-" + backend.settings.Provider, Quantization: "provider_managed", PromptVersion: config.ProviderPromptVersion, Settings: map[string]string{"reasoning_effort": effort, "tools": "disabled", "session": "isolated-temporary"}}
+	tools := "disabled"
+	if backend.settings.Provider == "codex" {
+		tools = "restricted-read-only"
+	}
+	return Metadata{Name: backend.settings.Provider, Model: backend.settings.ProviderModel, Runtime: "cli-" + backend.settings.Provider, Quantization: "provider_managed", PromptVersion: config.ProviderPromptVersion, Settings: map[string]string{"reasoning_effort": effort, "tools": tools, "session": "isolated-temporary"}}
 }
 
 func (backend *Harness) Generate(ctx context.Context, request Request) (Response, error) {
@@ -123,19 +133,24 @@ func (backend *Harness) arguments(root, schema string) ([]string, error) {
 		if err := os.WriteFile(path, []byte(schema), 0o600); err != nil {
 			return nil, err
 		}
-		return []string{"exec", "--model", model, "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "apps", "--disable", "plugins", "--disable", "multi_agent", "--disable", "shell_snapshot", "-c", "project_doc_max_bytes=0", "-c", `web_search="disabled"`, "-c", `model_providers.openai.request_max_retries=0`, "-c", `model_reasoning_effort="` + backend.Metadata().Settings["reasoning_effort"] + `"`, "--output-schema", path, "--color", "never", "-"}, nil
+		args := []string{"exec", "--model", model, "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"}
+		for _, feature := range []string{"shell_tool", "apps", "plugins", "multi_agent", "shell_snapshot", "view_image", "js_repl", "code_mode", "browser_use", "computer_use", "image_generation", "memories", "memory_tool", "hooks", "codex_hooks", "tool_search", "request_permissions"} {
+			args = append(args, "--disable", feature)
+		}
+		return append(args, "-c", "project_doc_max_bytes=0", "-c", "features.skip_host_skill_discovery=true", "-c", `approval_policy="never"`, "-c", `web_search="disabled"`, "-c", `model_providers.openai.request_max_retries=0`, "-c", `model_reasoning_effort="`+backend.Metadata().Settings["reasoning_effort"]+`"`, "--output-schema", path, "--color", "never", "-"), nil
 	case "claude-code":
-		return []string{"--print", "--model", model, "--effort", "low", "--safe-mode", "--restricted", "--tools", "", "--disallowedTools", "*", "--disable-slash-commands", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--no-session-persistence", "--max-turns", "1", "--output-format", "json", "--json-schema", schema}, nil
+		// structured output uses an internal return tool; deny MCP without removing it.
+		return []string{"--print", "--model", model, "--effort", "low", "--safe-mode", "--restricted", "--tools", "", "--disallowedTools", "mcp__*", "--disable-slash-commands", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--no-session-persistence", "--max-turns", "2", "--output-format", "json", "--json-schema", schema}, nil
 	case "opencode":
-		if backend.Metadata().Settings["reasoning_effort"] == "low" {
-			model += "#low"
+		if effort := backend.Metadata().Settings["reasoning_effort"]; effort != "model-default-no-advertised-control" {
+			model += "#" + effort
 		}
 		deny := []map[string]string{{"action": "*", "resource": "*", "effect": "deny"}}
 		policies := []map[string]string{}
 		for _, action := range []string{"tool.use", "mcp.use", "skill.use", "plugin.use", "integration.connect", "integration.use", "websearch.use"} {
 			policies = append(policies, map[string]string{"action": action, "resource": "*", "effect": "deny"})
 		}
-		content, err := json.Marshal(map[string]any{"update": "disable", "share": "disabled", "snapshots": false, "permissions": deny, "policies": policies, "agents": map[string]any{"zsh-git-good": map[string]any{"mode": "primary", "system": generationInstructions, "steps": 1, "permissions": deny}}})
+		content, err := json.Marshal(map[string]any{"update": "disable", "share": "disabled", "snapshots": false, "permissions": deny, "policies": policies, "agents": map[string]any{"zsh-git-good": map[string]any{"mode": "primary", "system": generationInstructions, "steps": 1, "permissions": deny}, "title": map[string]bool{"disabled": true}, "summary": map[string]bool{"disabled": true}, "compaction": map[string]bool{"disabled": true}}})
 		if err != nil {
 			return nil, err
 		}
@@ -163,20 +178,14 @@ func (backend *Harness) environment(root string) ([]string, error) {
 	if claudeHome == "" {
 		claudeHome = filepath.Join(home, ".claude")
 	}
-	authSource, authTarget := filepath.Join(codexHome, "auth.json"), filepath.Join(root, "codex", "auth.json")
 	keys := []string{"PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT"}
 	switch backend.settings.Provider {
 	case "codex":
 		keys = append(keys, "CODEX_API_KEY", "OPENAI_API_KEY")
 	case "claude-code":
-		authSource, authTarget = filepath.Join(claudeHome, ".credentials.json"), filepath.Join(root, "claude", ".credentials.json")
 		keys = append(keys, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 	case "opencode":
-		authSource, authTarget = filepath.Join(data, "opencode", "auth.json"), filepath.Join(root, "data", "opencode", "auth.json")
 		keys = append(keys, "OPENCODE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
-	}
-	if err := copyHarnessAuth(authSource, authTarget); err != nil {
-		return nil, err
 	}
 	environment := []string{}
 	for _, key := range keys {
@@ -184,44 +193,29 @@ func (backend *Harness) environment(root string) ([]string, error) {
 			environment = append(environment, key+"="+value)
 		}
 	}
-	for key, directory := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache", "XDG_RUNTIME_DIR": "run", "CODEX_HOME": "codex", "CLAUDE_CONFIG_DIR": "claude", "TMPDIR": "tmp"} {
+	for key, directory := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache", "XDG_RUNTIME_DIR": "run", "TMPDIR": "tmp"} {
 		path := filepath.Join(root, directory)
 		if err := os.MkdirAll(path, 0o700); err != nil {
 			return nil, fmt.Errorf("create isolated harness directory")
 		}
 		environment = append(environment, key+"="+path)
 	}
+	// Let the CLI own authentication and refresh tokens in its native store.
+	// Session/config isolation must not create a second, diverging OAuth store.
+	switch backend.settings.Provider {
+	case "codex":
+		environment = append(environment, "CODEX_HOME="+codexHome)
+	case "claude-code":
+		environment = append(environment, "CLAUDE_CONFIG_DIR="+claudeHome)
+	case "opencode":
+		for i, entry := range environment {
+			if strings.HasPrefix(entry, "XDG_DATA_HOME=") {
+				environment[i] = "XDG_DATA_HOME=" + data
+			}
+		}
+		environment = append(environment, "OPENCODE_DB=:memory:")
+	}
 	return append(environment, "MISE_AUTO_INSTALL=false", "MISE_NOT_FOUND_AUTO_INSTALL=false", "DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"), nil
-}
-
-func copyHarnessAuth(source, destination string) error {
-	file, err := os.OpenFile(source, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("cannot read private harness authentication")
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > 1<<20 {
-		return fmt.Errorf("harness authentication must be a private regular file at most 1 MiB")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(stat.Uid) != os.Getuid() {
-		return fmt.Errorf("harness authentication is not owned by this user")
-	}
-	content, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
-	if err != nil || len(content) > 1<<20 {
-		return fmt.Errorf("cannot read bounded harness authentication")
-	}
-	if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
-		return fmt.Errorf("cannot create private authentication directory")
-	}
-	if err := os.WriteFile(destination, content, 0o600); err != nil {
-		return fmt.Errorf("cannot copy private harness authentication")
-	}
-	return nil
 }
 
 func (backend *Harness) decode(output []byte) (Response, error) {

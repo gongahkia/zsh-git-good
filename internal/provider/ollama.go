@@ -28,12 +28,13 @@ type Ollama struct {
 }
 
 type Model struct {
-	Name       string  `json:"name"`
-	Model      string  `json:"model"`
-	Digest     string  `json:"digest"`
-	Size       int64   `json:"size"`
-	ModifiedAt string  `json:"modified_at"`
-	Details    Details `json:"details"`
+	Name         string   `json:"name"`
+	Model        string   `json:"model"`
+	Digest       string   `json:"digest"`
+	Size         int64    `json:"size"`
+	ModifiedAt   string   `json:"modified_at"`
+	Details      Details  `json:"details"`
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 type Details struct {
@@ -60,7 +61,7 @@ func NewOllama(baseURL, model string, timeout time.Duration) (*Ollama, error) {
 	}
 	settings := config.Default()
 	settings.ProviderModel, settings.ProviderTimeout = model, timeout
-	return &Ollama{baseURL: strings.TrimRight(baseURL, "/"), model: model, client: &http.Client{}, settings: settings}, nil
+	return &Ollama{baseURL: strings.TrimRight(baseURL, "/"), model: model, client: privateHTTPClient(0), settings: settings}, nil
 }
 
 // NewConfiguredOllama applies bounded user-global inference settings.
@@ -114,13 +115,14 @@ func (ollama *Ollama) Models(ctx context.Context) ([]Model, error) {
 
 func (ollama *Ollama) Show(ctx context.Context) (Model, error) {
 	var response struct {
-		Details    Details `json:"details"`
-		ModifiedAt string  `json:"modified_at"`
+		Details      Details  `json:"details"`
+		ModifiedAt   string   `json:"modified_at"`
+		Capabilities []string `json:"capabilities"`
 	}
 	if err := ollama.request(ctx, http.MethodPost, "/api/show", map[string]string{"model": ollama.model}, &response); err != nil {
 		return Model{}, err
 	}
-	return Model{Name: ollama.model, Model: ollama.model, ModifiedAt: response.ModifiedAt, Details: response.Details}, nil
+	return Model{Name: ollama.model, Model: ollama.model, ModifiedAt: response.ModifiedAt, Details: response.Details, Capabilities: response.Capabilities}, nil
 }
 
 func (ollama *Ollama) Generate(ctx context.Context, request Request) (Response, error) {

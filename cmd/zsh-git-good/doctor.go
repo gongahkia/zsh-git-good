@@ -313,6 +313,8 @@ func doctorCommand(arguments []string) error {
 				ollamaReport["models"] = names
 				if !found {
 					add("provider", level, "Configured Ollama model is not installed: "+settings.ProviderModel, "Install that model explicitly or select an installed model with config set provider.model.")
+				} else if settings.Provider == "auto" && settings.ProviderModel == "" {
+					add("provider", "pass", "Installed local models are available for automatic selection", "")
 				} else {
 					add("provider", "pass", "Local Ollama model is installed: "+settings.ProviderModel, "")
 				}

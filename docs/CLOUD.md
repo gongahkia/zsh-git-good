@@ -1,37 +1,43 @@
 # Explicit cloud provider grants
 
-Cloud inference is opt-in, default-deny, and never an automatic fallback. The
-only current adapter is OpenAI's Responses API. The default provider remains
-deterministic; selecting OpenAI without both a model setting and an explicit
-grant produces no suggestion rather than contacting a service or substituting
-a local provider.
-
-No live request was made during V1 development. Contract coverage uses a local
-mock HTTP server only. The adapter follows the documented
-[Responses API](https://platform.openai.com/docs/api-reference/responses) with
-Bearer authentication, a strict JSON schema response, `stream: false`, and
-`store: false`. `store: false` is an explicit request setting, not a claim about
-all provider-side data handling; review the provider's current data controls
-before granting repository context.
+Remote inference is opt-in and cannot be selected as an automatic fallback.
+OpenAI, Anthropic, compatible APIs, Codex, Claude Code and OpenCode each need
+explicit selection and their own user-private context grant. The default `auto`
+provider considers only installed loopback Ollama models, then deterministic
+fallback. An absent remote grant makes no remote request; the configured local
+fallback can still prepare a candidate.
 
 ## Configuration and credentials
 
-The user-global configuration can select the adapter but cannot contain a
-credential or endpoint:
-
 ```toml
 [provider]
-name = "openai"
-model = "gpt-5"
+name = "openai" # anthropic, openai-compatible, codex, claude-code, opencode
+model = "your-provider-model"
 timeout = "8s"
-fallback = "none"
+fallback = "deterministic" # none disables fallback
+reasoning_effort = "lowest"
 ```
 
-At request time only, after the daemon has validated the grant and current
-staged fingerprint, the adapter reads `OPENAI_API_KEY` from its process
-environment. It does not write that value to configuration, prompts, cache
-records, diagnostics, provider metadata, repository policy, or learning
-profiles. A missing key makes generation fail closed without an HTTP request.
+OpenAI reads `OPENAI_API_KEY` and Anthropic reads `ANTHROPIC_API_KEY` at request
+time, after authorization. Compatible APIs require `provider.base_url`; all API
+providers can use `provider.api_key_env` to name a different environment variable.
+Configuration stores names, never credentials. Restart a running daemon after
+exporting a new key so its environment receives the change.
+
+Harnesses reuse their native CLI authentication and require an installed CLI.
+They run restricted temporary sessions and receive only selected, redacted
+context on stdin. CLI-owned authentication stores, refresh behavior, managed
+settings, network retries and provider-side handling remain separate trust
+boundaries. No OAuth token is extracted or copied by this product. See
+[PROVIDERS.md](PROVIDERS.md) for configuration and CLI compatibility.
+
+OpenAI's Responses request sets `store: false` and `stream: false`; this does
+not describe every provider's data retention. Anthropic uses Messages structured
+output with disabled thinking, and compatible APIs use strict-schema Chat
+Completions. None of these settings establishes live model quality or account
+access. Big Pickle is used through OpenCode, whose documented free-period policy
+allows using submitted data to improve the model. Review its
+[policy](https://opencode.ai/docs/console/models/#privacy) before granting context.
 
 ## Grant and preview
 
@@ -54,8 +60,8 @@ zsh-git-good cloud revoke openai
 
 `preview` shows source categories, byte counts, truncation, and redaction
 counts, never source content. With no grant it reports that nothing would be
-sent. `grant` and `revoke` notify a running daemon to remove only that
-provider's cloud-derived cache records; every later lookup also reloads the
+sent. `grant` and `revoke` notify a running daemon to remove that
+provider's cloud-derived and fallback cache records; every later lookup also reloads the
 private grant, so a missed notification fails closed.
 
 | Context class | Eligible bounded compiler sources |
@@ -76,13 +82,15 @@ selection.
 
 ## Request lifecycle and cache identity
 
-Cloud requests run only in a daemon background job. Before every HTTP attempt,
-the adapter requires a current grant and exact staged-state proof. It uses the
-configured timeout, permits at most one retry for transport failures or 408,
-409, 429, and 5xx responses, and checks the staged fingerprint before retrying.
+Cloud requests run only in a daemon background job. Before a direct API request,
+the adapter requires a current grant and exact staged-state proof. OpenAI permits at most one retry for transport failures or 408, 409, 429, and
+5xx responses, with another staged-state check. Anthropic and compatible APIs
+make one bounded attempt. Harness adapters check permission/current state before
+launch, every 100 ms while running, and before accepting output; the CLI owns
+its internal HTTP retries. A withdrawn proof terminates its process group.
 Cancellation or a superseded/revoked state stops the request/retry path. An
-outage changes neither Git nor Zsh behavior: the normal ghost-text path simply
-has no newly prepared cloud candidate.
+outage changes neither Git nor Zsh behavior: failed or denied model generation may publish an independently generated local
+deterministic fallback when configured; it has no cloud provenance.
 
 The existing staged-cache identity includes provider/model configuration and
 prompt/compiler version; cloud provenance additionally hashes the provider,
@@ -100,4 +108,6 @@ any request, missing credentials, cancellation, one-retry bound,
 supersession-before-retry, selected-source redaction, per-provider private
 grants, CLI preview, and immediate cached-result rejection after revocation.
 They do not validate a live account, billing, provider availability, or model
-quality. No credential was used and no repository content was transmitted.
+quality. No live credential was used and no repository content was transmitted to an
+external inference service. Harness contracts use local fake executables; live
+login/refresh, provider compatibility, and account access remain unverified.

@@ -18,10 +18,14 @@ max_bytes = 33554432               # 65536 through 1073741824
 max_age = "168h"                  # positive duration, at most 8760h
 
 [provider]
-name = "deterministic"            # deterministic, deterministic-baseline, ollama, or openai
-# model = "qwen2.5-coder:0.5b"    # required for ollama or openai
+name = "auto"                     # auto, ollama, openai, anthropic, openai-compatible, codex, claude-code, opencode
+# model = "qwen2.5-coder:0.5b"    # required for explicitly selected model providers
 timeout = "8s"                    # 1s through 1m
-fallback = "deterministic"        # deterministic or none; openai requires none
+fallback = "deterministic"        # deterministic or none, for every model provider
+reasoning_effort = "lowest"       # lowest, none, minimal, low; model-specific support
+# base_url = "https://host.example/v1" # required only for openai-compatible
+# api_key_env = "OPENAI_API_KEY"       # environment variable name, never the key
+# executable = "/absolute/path/to/codex" # optional native harness executable
 
 [ollama]
 context_tokens = 4096            # 1024 through 32768
@@ -71,8 +75,11 @@ built-in message and shell-safety floor
 
 Cloud grants use the separate user-only commands in [CLOUD.md](CLOUD.md), and
 activity uses the separate user-only commands in [ACTIVITY.md](ACTIVITY.md).
-Neither is a TOML setting. The default deterministic provider remains local and
-available when optional providers are absent; OpenAI has no fallback.
+Neither is a TOML setting. The default `auto` provider discovers installed local Ollama models only.
+Deterministic fallback remains available when models, credentials, or grants are
+absent. A remote provider is selected explicitly and cannot be an automatic
+fallback. `deterministic` and `deterministic-baseline` remain offline controls.
+See [PROVIDERS.md](PROVIDERS.md) for provider examples and effort compatibility.
 
 The administrative evaluator never changes this user configuration. Its local
 model mode uses a private temporary daemon configuration with fallback disabled

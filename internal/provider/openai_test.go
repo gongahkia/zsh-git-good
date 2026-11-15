@@ -26,6 +26,10 @@ func TestOpenAIResponsesContractUsesAuthorizedStructuredNoStoreRequest(t *testin
 		if body["model"] != "gpt-5" || body["store"] != false || body["stream"] != false || body["input"] != "[REDACTED]" || body["text"] == nil {
 			t.Fatalf("unsafe or incomplete OpenAI request: %#v", body)
 		}
+		reasoning, _ := body["reasoning"].(map[string]any)
+		if reasoning["effort"] != "minimal" {
+			t.Errorf("lowest reasoning not requested: %+v", reasoning)
+		}
 		_, _ = writer.Write([]byte(`{"output":[{"content":[{"type":"output_text","text":"{\"candidates\":[{\"type\":\"fix\",\"scope\":\"api\",\"subject\":\"update staged parser\",\"evidence_ids\":[\"change:0\"]}]}"}]}]}`))
 	}))
 	defer server.Close()

@@ -24,7 +24,7 @@ def main():
     compiler = json.loads(subprocess.check_output(["go", "env", "-json", "GOCACHE", "GOMODCACHE"], text=True, timeout=10))
     environment.update(compiler)
     for key in list(environment):
-        if key.startswith(("ZSH_GIT_GOOD_", "GIT_")) or key in ("ZDOTDIR", "OPENAI_API_KEY"):
+        if key.startswith(("ZSH_GIT_GOOD_", "GIT_")) or key in ("ZDOTDIR", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CODEX_API_KEY", "OPENCODE_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
             del environment[key]
     with tempfile.TemporaryDirectory(prefix="zgg-suite-", dir="/tmp") as directory:
         root = Path(directory)

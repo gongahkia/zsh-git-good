@@ -50,13 +50,30 @@ memory and makes affected candidate records stale. See [ACTIVITY.md](ACTIVITY.md
 
 ## Optional providers
 
-The deterministic provider is the default. Ollama is loopback-only and is
-explicitly selected; the software never pulls a model. OpenAI is default-deny
-and can receive selected, redacted, relevance-filtered context categories only
-after a user-private per-provider grant. Repository policy cannot grant it,
-and revocation immediately prevents cloud-derived cache records from rendering.
-No live OpenAI credential or request was used for this V1 validation. See
-[CLOUD.md](CLOUD.md) and [PROVIDERS.md](PROVIDERS.md).
+The default `auto` provider discovers existing loopback Ollama models and tries
+the smallest installed model. It does not download models or select a remote
+provider. Model generation can fall back to local deterministic generation.
+OpenAI, Anthropic, compatible APIs, Codex, Claude Code, and OpenCode require
+explicit selection and a separate provider-specific grant. Denied grants allow
+local fallback, never remote transmission. Revocation rejects cloud-derived
+cache records before rendering.
+
+Harness prompts arrive on standard input in a private temporary working directory.
+Codex uses ephemeral sessions and ignores user/project configuration; Claude Code
+uses safe/restricted mode and disables session persistence. OpenCode 2 uses a
+standalone process, an in-memory database, and a tool-denying temporary config.
+Authentication remains in each CLI's native store so login refresh is not copied
+into a second store. Those CLIs, their managed settings, auth storage, transports,
+and provider-side data policies remain separate trust boundaries. Harness grants
+are checked before launch, periodically during execution, and before output is
+accepted; the adapter cannot inspect every internal HTTP retry. Live authenticated
+harness behavior and provider-side retention are unverified.
+
+OpenCode documents that Big Pickle free-period data may be used to improve the
+model and that free-tier chat models require OpenCode. See its
+[model and privacy policy](https://opencode.ai/docs/console/models/#privacy).
+No live credential or provider inference request was used for these adapter tests.
+See [CLOUD.md](CLOUD.md) and [PROVIDERS.md](PROVIDERS.md).
 
 `compose` writes a user-visible owner-only temporary message file only after an
 explicit command. It is not cached by the compose package, never commits, and

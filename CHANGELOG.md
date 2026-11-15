@@ -5,6 +5,12 @@ are written before a tag is created; generated snapshots are not releases.
 
 ## Unreleased
 
+- Added model-first local Ollama selection with deterministic fallback, Anthropic
+  and configurable compatible APIs, and Codex/Claude Code/OpenCode CLI adapters
+  using separate context grants. Added lowest-effort controls, native harness
+  authentication, temporary restricted sessions, bounded cancellation/output,
+  short-lived fallback records, and offline adapter/pipeline regression coverage.
+
 - Added managed setup/customization/repair/removal wizard, redirected/symlinked
   Zsh startup support, private backups, conflict-safe undo and removal recovery.
 - Added typed config inspection/editing/selective repair and layered message

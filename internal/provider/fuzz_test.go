@@ -3,6 +3,8 @@ package provider
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/gongahkia/zsh-git-good/internal/config"
 )
 
 func FuzzStructuredResponse(f *testing.F) {
@@ -12,6 +14,11 @@ func FuzzStructuredResponse(f *testing.F) {
 	f.Fuzz(func(t *testing.T, content string) {
 		if len(content) > MaxResponseBytes {
 			return
+		}
+		_, _ = structuredResponse(content, Deterministic{}.Metadata())
+		for _, name := range []string{"codex", "claude-code", "opencode"} {
+			backend := Harness{settings: config.Settings{Provider: name, ProviderModel: "fixture"}}
+			_, _ = backend.decode([]byte(content))
 		}
 		var response struct {
 			Candidates []Candidate `json:"candidates"`

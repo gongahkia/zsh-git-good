@@ -1,104 +1,179 @@
 # Providers
 
-## Implemented in Milestone 2
+## Model-first generation
 
-The daemon has a small provider boundary with three implementations:
+The default `auto` provider discovers only the existing loopback Ollama runtime.
+It selects the smallest installed model by byte size, breaking ties by name,
+and skips models advertising capabilities without text completion. Discovery
+has a 250 ms deadline; an unavailable or incompatible runtime uses fallback.
+`provider.model` can pin an installed local model instead. Selection happens at
+background generation time; it is not a quality qualification. There is no model
+pull, installation, credential discovery, or automatic cloud selection.
 
-- `deterministic` is the default and needs no model runtime. It remains the
-  test oracle and conservative fallback.
-- `ollama` calls only `http://127.0.0.1:11434`. It never downloads or pulls a
-  model, and it rejects non-loopback endpoints.
-- `openai` is a default-deny cloud adapter. It can run only after a separate
-  user-private `openai` context grant and exact staged-state revalidation; it
-  has no automatic fallback.
+Every selected model provider can fall back to the local staged-facts generator.
+`fallback = "deterministic"` is the default; `"none"` leaves failures quiet.
+Missing runtime, credentials or grants, malformed output, and conservative
+withholding can produce independent local fallback. Cancellation/supersession
+still discards obsolete work. Successful model output is validated, grounded,
+and ranked before publication. Fallback metadata records `fallback_from`; it
+has no cloud provenance and expires after at most 30 seconds so the next
+observation can retry the model. A cloud grant change also removes that
+provider's fallback records. Typing never generates or retries inference.
 
-Ollama uses its documented local `/api/tags`, `/api/show`, and non-streaming
-`/api/generate` endpoints. Generation requests use a JSON schema, bounded
-staged-only context input, a 16 KiB prompt limit, a 64 KiB response limit, a
-configured timeout, and cancellation from a superseded daemon job. Model output
-is untrusted: strict JSON parsing, candidate-count limits, structural field
-checks, evidence identifier checks, and existing shell-message safety checks
-all run before publication. See the [Ollama generate API](https://docs.ollama.com/api/generate), [model listing API](https://docs.ollama.com/api/tags), and [structured-output guidance](https://docs.ollama.com/capabilities/structured-outputs).
+`deterministic` and `deterministic-baseline` remain selectable offline controls
+for evaluation and existing configurations; normal model-first use selects
+`auto` or a model provider.
 
-`doctor --json` probes only that loopback endpoint and reports reachability,
-locally installed model names, and configured-model details when available. It
-does not pull, run, or contact a remote model service.
+| Provider | Transport and authentication | Lowest-effort behavior |
+| --- | --- | --- |
+| `auto`, `ollama` | Existing loopback Ollama; no key or model download | `think: false`; `gpt-oss` uses `think: "low"` |
+| `openai` | Fixed Responses API; `OPENAI_API_KEY` | Model-specific `none`, `minimal`, or `low` |
+| `anthropic` | Fixed Messages API; `ANTHROPIC_API_KEY` | Explicitly disabled thinking |
+| `openai-compatible` | Explicit HTTPS Chat Completions base URL; named key environment variable | Model-specific `reasoning_effort` for recognized model IDs |
+| `codex` | Installed Codex CLI and native saved login or `CODEX_API_KEY`/`OPENAI_API_KEY` | Model-specific CLI reasoning effort |
+| `claude-code` | Installed Claude Code and native authentication | `--effort low` |
+| `opencode` | Installed OpenCode 2 CLI and native authentication | Mapped model variant; no invented variant for Big Pickle |
 
-```toml
-[provider]
-name = "deterministic" # or "ollama" or "openai"
-# model = "qwen2.5-coder:0.5b" # required when name = "ollama" or "openai"
-timeout = "8s"
-fallback = "deterministic" # or "none"
-```
+All remote APIs and harnesses require their own explicit context grant. Existing
+OpenAI consent cannot authorize Anthropic, compatible APIs, or another CLI.
+Keys are read from the environment after authorization, never stored in TOML.
+`provider.api_key_env` changes the variable name for API providers only.
+When exporting a new key, restart an existing daemon so it inherits the new
+process environment. The CLIs manage their native credential stores and refresh.
 
-Fallback is an explicit user configuration policy for local providers. With `fallback =
-"deterministic"`, an unavailable, malformed, cancelled, or failed Ollama
-request falls back to deterministic generation in the daemon. With `none`, the
-failed generation produces no candidate. `openai` requires `fallback = "none"`;
-there is no local-to-cloud or cloud-to-local automatic fallback.
+## Configuration examples
 
-## Explicit OpenAI cloud adapter
-
-`openai` uses the documented [Responses API](https://platform.openai.com/docs/api-reference/responses)
-with a Bearer key, non-streaming strict JSON schema output, and `store: false`.
-The endpoint is fixed in the adapter; configuration has no endpoint or
-credential key. After authorization and only at request time, the adapter reads
-`OPENAI_API_KEY`. A missing key, missing/invalid grant, revocation, timeout,
-network failure, malformed response, or stale state publishes no cloud
-candidate and does not affect ordinary Git or Zsh behavior.
+Local model selection:
 
 ```toml
 [provider]
-name = "openai"
-model = "gpt-5"
+name = "auto" # or ollama with an explicit model
+# model = "your-installed-model"
 timeout = "8s"
-fallback = "none"
+fallback = "deterministic"
+reasoning_effort = "lowest"
 ```
 
-Cloud grants are not provider configuration and cannot appear in repository
-policy. The user must preview and explicitly replace the complete selected
-class set with `--confirm`; every provider has an independent grant. The
-context compiler's redaction/relevance pass precedes selection and transfer.
-`cloud preview --provider openai --cwd . --json` exposes categories and bounds,
-never source content. See [CLOUD.md](CLOUD.md) for the class mapping, cache
-identity, revocation behavior, and live-validation limitation.
+OpenAI or Anthropic:
 
-Provider name, configured model, timeout, fallback policy, and prompt version
-are covered by the global configuration version incorporated into the staged
-fingerprint. A versioned context fingerprint adds exact index, HEAD/unborn
-state, branch, worktree, and compiler identity; it is retained with each cache
-record. Changing this configuration or context input therefore creates a new
-exact candidate identity; old records cannot serve the new configuration.
-Replacing an Ollama tag in place without a
-configuration change is not detected by the current cache identity. [Inference]
-This is safe for staged-state isolation but means mutable model tags should not
-be treated as immutable model versions; selecting an immutable model reference
-or changing configuration is required to invalidate such a cache entry.
+```toml
+[provider]
+name = "openai" # or anthropic
+model = "your-provider-model"
+timeout = "8s"
+fallback = "deterministic"
+reasoning_effort = "lowest"
+```
 
-## Validation status
+A compatible API (for example a separately selected gateway):
 
-Mock HTTP tests cover model enumeration, configured-model inspection,
-non-streaming schema requests, malformed and trailing structured output,
-cancellation, loopback enforcement, explicit deterministic fallback, and
-superseded-state publication checks. Context compiler tests additionally cover
-redaction, prompt-injection framing, staged-only reads, deterministic source
-selection, and per-source/aggregate limits. A 2026-09-06 foreground,
-loopback-only live evaluation then tested Qwen2.5-Coder 0.5B, Qwen2.5-Coder
-1.5B, and Qwen2.5 0.5B through the daemon preparation pipeline with fallback
-disabled. Every tested model produced zero prepared candidates and a 100%
-generation-error rate under the frozen 10-second CPU deadline. They are not
-recommended on this host; deterministic remains the selected default. The
-exact manifests, latency, structured-output failures, and interrupted-run
-caveat are recorded in [EXECPLAN-LIVE-MODEL.md](EXECPLAN-LIVE-MODEL.md).
+```toml
+[provider]
+name = "openai-compatible"
+base_url = "https://your-provider.example/v1"
+model = "your-model-id"
+api_key_env = "YOUR_PROVIDER_API_KEY"
+timeout = "8s"
+fallback = "deterministic"
+```
 
-OpenAI mock tests cover no-request-before-grant/current-state proof, key
-non-serialization, Responses request/structured-output contract, cancellation,
-one-retry cap, no retry after staged supersession, selected/redacted source
-transfer, per-provider grant isolation, preview, and cached-result rejection
-after revocation. No OpenAI key, live account, or live provider request was
-used, so live compatibility, billing, availability, and model-quality results
-are unavailable.
+The endpoint must support strict JSON-schema Chat Completions responses.
+HTTP is allowed only for loopback endpoints. URL userinfo, query strings and
+fragments are rejected; redirects are not followed. The compatible-provider
+grant covers the explicitly configured endpoint: review it again when changing
+the URL. No endpoint is inferred from a model identifier.
+
+An installed harness:
+
+```toml
+[provider]
+name = "opencode" # or codex or claude-code
+model = "opencode/big-pickle" # choose that CLI's model ID
+# executable = "/absolute/path/to/native-cli"
+timeout = "30s"
+fallback = "deterministic"
+reasoning_effort = "lowest"
+```
+
+Then review and grant only the intended context classes:
+
+```zsh
+zsh-git-good cloud preview --provider opencode --cwd . --json
+zsh-git-good cloud grant opencode --classes staged_diff,repository_context --confirm
+zsh-git-good cloud revoke opencode
+```
+
+Use `openai`, `anthropic`, `openai-compatible`, `codex`, or `claude-code`
+instead for that provider's independent grant. A harness is conservatively
+classified as remote even if its own selected model happens to be local.
+The adapter does not use hosted Codex/Claude task dispatch APIs.
+
+## Reasoning compatibility
+
+`provider.reasoning_effort` defaults to `lowest`. The current mapping uses
+`minimal` for GPT-5, `none` for GPT-5.1/5.2/5.4/5.5, and `low` for Codex,
+o-series reasoning models, and GPT-6. Legacy unrecognized API model IDs receive
+no unsupported effort field. Explicit `none`, `minimal`, or `low` can override
+the OpenAI/Codex/compatible mapping when the selected model supports it;
+unsupported settings fail generation and use the configured fallback. A model
+name alone is not a universal capability-discovery API. Claude Code uses its
+lowest CLI level, and Anthropic/Ollama use their disabled-thinking modes.
+
+OpenCode chooses the mapped variant for recognized OpenAI/Claude model IDs.
+`opencode/big-pickle` has no advertised effort selector, so it uses the model's
+native behavior and reports that limitation in provider metadata. OpenCode's
+current documentation requires its own client for free-tier chat models.
+During Big Pickle's free period, collected data may be used to improve the
+model. Review the [OpenCode model/privacy policy](https://opencode.ai/docs/console/models/)
+before granting private staged content. Do not treat the free tier as a generic
+third-party API endpoint.
+
+## Harness execution and compatibility
+
+Harness prompts use standard input, literal argument arrays and an owner-only
+temporary working directory, with bounded stdout and discarded stderr. No
+repository directory, hooks or user command arguments are passed as workspaces.
+A deadline, superseded staged state or withdrawn grant terminates the process
+group. Output still passes strict candidate parsing, grounding and policy.
+
+Codex uses `exec`, an ephemeral session, ignored user configuration/rules,
+disabled command/app/plugin features, and a read-only sandbox. Claude Code uses
+print mode, safe/restricted settings, disabled tools/MCP/skills, a two-turn cap for the internal structured-output return,
+low effort, and no session persistence. OpenCode 2 uses a standalone process,
+an in-memory database, a temporary config with denied tools/integrations, and
+no session sharing. Credentials remain in the CLI's original native store;
+the adapter does not copy or parse OAuth tokens. Those stores, managed settings,
+CLI telemetry/data handling and transport retries remain CLI trust boundaries.
+
+Use current CLIs supporting the flags above; old versions may reject them and
+fall back. `provider.executable` can point directly at a native binary when a
+PATH launcher would install or update tools. Doctor checks executable presence
+without launching it or testing a live login. CLI flags and the OpenCode 2
+configuration were checked against current official documentation and installed
+help, but authenticated generation has not been exercised. References:
+[Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode),
+[Claude Code CLI](https://code.claude.com/docs/en/cli-reference),
+[OpenCode CLI](https://opencode.ai/docs/cli/),
+[OpenCode permissions](https://opencode.ai/docs/permissions/).
+
+## Validation boundary
+
+Mock HTTP/process tests cover authorization before transfer/launch, missing
+credentials, selected context, request/JSON contracts, reasoning settings,
+output bounds, truncation/unsafe output, redirect rejection, cancellation,
+native-auth paths, temporary cleanup and grant revocation. Daemon tests cover
+model-first publication, withheld/failed-model fallback with local provenance,
+and fallback invalidation on grant changes. The normal regression suite pins
+its fixtures to the deterministic control so it cannot discover real models.
+No live cloud request or authenticated CLI inference was used; account access,
+provider/model quality, native credential refresh, managed configurations and
+CLI-specific retention remain unverified.
+
+Historical 2026-09-06 Ollama development runs rejected Qwen2.5-Coder 0.5B,
+Qwen2.5-Coder 1.5B and Qwen2.5 0.5B under their frozen CPU/deadline conditions.
+Those results do not qualify the new automatic selection or a different host.
+See [EXECPLAN-LIVE-MODEL.md](EXECPLAN-LIVE-MODEL.md) and
+[EVALUATION.md](EVALUATION.md) before making model-quality claims.
 
 ## Managed runtime status
 
@@ -134,7 +209,7 @@ token counts, and a bounded stop reason. Truncated structured output is rejected
 explicitly; errors omit model text and staged content. These timings diagnose
 runtime behavior; qualification still requires real hardware and human review.
 
-The default deterministic provider now prefers factual staged dependency
+The deterministic fallback provider prefers factual staged dependency
 version changes, newly added declarations, and named file/status summaries.
 It reads only the compiler's bounded redacted patch and path evidence; a
 truncated patch contributes no semantic facts. Alternatives remain subject to
