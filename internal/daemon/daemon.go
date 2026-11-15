@@ -520,6 +520,7 @@ func (server *Server) generate(ctx context.Context, expected gitstate.State, cwd
 	if len(candidates) == 0 && (policy == "conservative" || policy == "hintable") {
 		if fallback, fallbackErr := server.generateFallback(ctx, cwd, compiled, generated.Metadata.Name); fallbackErr == nil {
 			generated = fallback
+			cloudProvenance = nil
 			candidates, reports, rankErr = rankCandidates(generated, compiled, policy, repositoryPolicy)
 		}
 	}
@@ -670,7 +671,23 @@ func (server *Server) generateCandidates(ctx context.Context, cwd string, expect
 	selected, fallback := server.provider, server.fallback
 	server.providerMu.RUnlock()
 	request := provider.Request{CWD: cwd, Context: compiled.Prompt(), ContextFingerprint: compiled.ContextFingerprint, Evidence: compiled.Evidence(), StagedPatch: compiled.StagedPatch()}
+	var response provider.Response
+	var provenance *CloudProvenance
+	var err error
 	if provider.IsCloud(selected.Metadata().Name) {
+		response, provenance, err = server.generateCloud(ctx, cwd, expected, compiled, selected)
+	} else {
+		response, err = selected.Generate(ctx, request)
+	}
+	if err == nil || fallback == nil || ctx.Err() != nil {
+		return response, provenance, err
+	}
+	response, err = fallback.Generate(ctx, request)
+	if err == nil { noteFallback(&response, selected.Metadata().Name) }
+	return response, nil, err
+}
+
+func (server *Server) generateCloud(ctx context.Context, cwd string, expected gitstate.State, compiled repoctx.Compiled, selected provider.Provider) (provider.Response, *CloudProvenance, error) {
 		if server.cloud == nil {
 			return provider.Response{}, nil, fmt.Errorf("cloud grant storage is unavailable")
 		}
@@ -686,7 +703,7 @@ func (server *Server) generateCandidates(ctx context.Context, cwd string, expect
 			return provider.Response{}, nil, fmt.Errorf("no selected cloud context is available for the granted classes")
 		}
 		provenance := &CloudProvenance{Provider: transmission.Provider, Classes: transmission.Classes, ContextFingerprint: transmission.ContextFingerprint}
-		request.Context, request.ContextFingerprint = transmission.Prompt(), transmission.ContextFingerprint
+		request := provider.Request{Context: transmission.Prompt(), ContextFingerprint: transmission.ContextFingerprint}
 		request.Authorized = func(context.Context) bool { return server.cloudAllowed(*provenance) }
 		request.RetryAllowed = func(context.Context) bool { return server.cloudStateCurrent(ctx, cwd, expected) }
 		if !request.Authorized(ctx) || !request.RetryAllowed(ctx) {
@@ -694,26 +711,23 @@ func (server *Server) generateCandidates(ctx context.Context, cwd string, expect
 		}
 		response, err := selected.Generate(ctx, request)
 		return response, provenance, err
-	}
-	response, err := selected.Generate(ctx, request)
-	if err == nil || fallback == nil {
-		return response, nil, err
-	}
-	response, err = fallback.Generate(ctx, request)
-	return response, nil, err
 }
 
 func (server *Server) generateFallback(ctx context.Context, cwd string, compiled repoctx.Compiled, selectedName string) (provider.Response, error) {
-	if provider.IsCloud(selectedName) {
-		return provider.Response{}, fmt.Errorf("cloud providers have no automatic fallback")
-	}
 	server.providerMu.RLock()
 	fallback := server.fallback
 	server.providerMu.RUnlock()
 	if fallback == nil || fallback.Metadata().Name == selectedName {
 		return provider.Response{}, fmt.Errorf("no distinct deterministic fallback is configured")
 	}
-	return fallback.Generate(ctx, provider.Request{CWD: cwd, Context: compiled.Prompt(), ContextFingerprint: compiled.ContextFingerprint, Evidence: compiled.Evidence(), StagedPatch: compiled.StagedPatch()})
+	response, err := fallback.Generate(ctx, provider.Request{CWD: cwd, Context: compiled.Prompt(), ContextFingerprint: compiled.ContextFingerprint, Evidence: compiled.Evidence(), StagedPatch: compiled.StagedPatch()})
+	if err == nil { noteFallback(&response, selectedName) }
+	return response, err
+}
+
+func noteFallback(response *provider.Response, selectedName string) {
+	if response.Metadata.Settings == nil { response.Metadata.Settings = map[string]string{} }
+	response.Metadata.Settings["fallback_from"] = selectedName
 }
 
 func (server *Server) cloudAllowed(provenance CloudProvenance) bool {
@@ -1059,7 +1073,7 @@ func (server *Server) cloudChanged(name string) ipc.Reply {
 		pending.cancel()
 	}
 	for fingerprint, record := range server.cache {
-		if record.Cloud != nil && record.Cloud.Provider == name {
+		if (record.Cloud != nil && record.Cloud.Provider == name) || record.Provider.Settings["fallback_from"] == name {
 			delete(server.cache, fingerprint)
 		}
 	}
@@ -1074,7 +1088,7 @@ func (server *Server) cloudChanged(name string) ipc.Reply {
 			}
 			content, readErr := os.ReadFile(server.cachePath(fingerprint))
 			var record Record
-			if readErr == nil && json.Unmarshal(content, &record) == nil && record.Cloud != nil && record.Cloud.Provider == name {
+			if readErr == nil && json.Unmarshal(content, &record) == nil && ((record.Cloud != nil && record.Cloud.Provider == name) || record.Provider.Settings["fallback_from"] == name) {
 				server.removeCachePathLocked(fingerprint, &server.cacheStatus.StaleDiscarded)
 			}
 		}
@@ -1414,7 +1428,9 @@ func (server *Server) removeCachePathLocked(fingerprint string, counter *int) {
 }
 
 func (server *Server) expired(record Record) bool {
-	return record.CreatedAt.IsZero() || time.Since(record.CreatedAt) > server.settings.CacheMaxAge
+	maxAge := server.settings.CacheMaxAge
+	if record.Provider.Settings["fallback_from"] != "" && maxAge > 30*time.Second { maxAge = 30*time.Second }
+	return record.CreatedAt.IsZero() || time.Since(record.CreatedAt) > maxAge
 }
 
 func validRecord(record Record, fingerprint string) bool {

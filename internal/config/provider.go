@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -16,6 +17,9 @@ func ValidProvider(name string) bool {
 }
 
 func validateProvider(settings Settings) error {
+	if settings.ProviderExecutable != "" && ((settings.Provider != "codex" && settings.Provider != "claude-code" && settings.Provider != "opencode") || !filepath.IsAbs(settings.ProviderExecutable) || strings.ContainsAny(settings.ProviderExecutable, "\x00\r\n")) {
+		return fmt.Errorf("provider.executable must be an absolute harness executable path")
+	}
 	switch settings.ReasoningEffort {
 	case "lowest", "none", "minimal", "low":
 	default:

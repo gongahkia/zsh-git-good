@@ -42,6 +42,7 @@ type Settings struct {
 	ProviderBaseURL     string        `config:"provider.base_url"`
 	ProviderKeyEnv      string        `config:"provider.api_key_env"`
 	ReasoningEffort     string        `config:"provider.reasoning_effort"`
+	ProviderExecutable  string        `config:"provider.executable"`
 	OllamaContextTokens int           `config:"ollama.context_tokens"`
 	OllamaOutputTokens  int           `config:"ollama.output_tokens"`
 	OllamaKeepAlive     time.Duration `config:"ollama.keep_alive"`
@@ -253,7 +254,7 @@ func Parse(content []byte, path string) (settings Settings, resultErr error) {
 			return Settings{}, fmt.Errorf("invalid config %s: provider.fallback must be deterministic or none", path)
 		}
 	}
-	for key, target := range map[string]*string{"provider.base_url": &settings.ProviderBaseURL, "provider.api_key_env": &settings.ProviderKeyEnv, "provider.reasoning_effort": &settings.ReasoningEffort} {
+	for key, target := range map[string]*string{"provider.base_url": &settings.ProviderBaseURL, "provider.api_key_env": &settings.ProviderKeyEnv, "provider.reasoning_effort": &settings.ReasoningEffort, "provider.executable": &settings.ProviderExecutable} {
 		if value, ok := values[key]; ok {
 			if !quoted(value) {
 				return Settings{}, fmt.Errorf("%s must be a string", key)

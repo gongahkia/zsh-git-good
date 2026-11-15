@@ -119,6 +119,7 @@ func NewDaemonGenerator(settings config.Settings) (*DaemonGenerator, error) {
 
 func NewDeterministicDaemonGenerator() (*DaemonGenerator, error) {
 	settings := config.Default()
+	settings.Provider = "deterministic"
 	settings.ProviderFallback = "none"
 	return NewDaemonGenerator(settings)
 }

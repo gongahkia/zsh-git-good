@@ -50,12 +50,12 @@ func (wizard wizard) ask(prompt, fallback string, choices []string) (string, err
 }
 
 func (wizard wizard) preferences(settings config.Settings, values preferenceFlags) error {
-	provider, err := wizard.ask("Provider: deterministic (local), ollama (local), openai (cloud)", settings.Provider, []string{"deterministic", "deterministic-baseline", "ollama", "openai"})
+	provider, err := wizard.ask("Primary provider: auto (local Ollama), ollama, openai, anthropic, openai-compatible, codex, claude-code, opencode", settings.Provider, []string{"auto", "ollama", "openai", "anthropic", "openai-compatible", "codex", "claude-code", "opencode", "deterministic", "deterministic-baseline"})
 	if err != nil {
 		return err
 	}
 	values["provider.name"] = provider
-	if provider == "ollama" || provider == "openai" {
+	if provider != "auto" && provider != "deterministic" && provider != "deterministic-baseline" {
 		model, err := wizard.ask("Model identifier (already installed for Ollama)", settings.ProviderModel, nil)
 		if err != nil {
 			return err
@@ -66,9 +66,17 @@ func (wizard wizard) preferences(settings config.Settings, values preferenceFlag
 			return err
 		}
 		values["provider.timeout"] = timeout
-		if provider == "openai" {
-			values["provider.fallback"] = "none"
-			fmt.Fprintln(wizard.output, "OpenAI still requires your explicit cloud context grant and API credential; this wizard does not grant data access.")
+		values["provider.reasoning_effort"] = "lowest"
+		if provider == "openai-compatible" {
+			baseURL, err := wizard.ask("Compatible API base URL (HTTPS)", settings.ProviderBaseURL, nil)
+			if err != nil { return err }
+			values["provider.base_url"] = baseURL
+			keyEnv, err := wizard.ask("API key environment variable name", "OPENAI_API_KEY", nil)
+			if err != nil { return err }
+			values["provider.api_key_env"] = keyEnv
+		}
+		if provider != "ollama" {
+			fmt.Fprintln(wizard.output, "Remote providers and harnesses require a separate provider-specific cloud context grant and existing credentials/login; setup grants no data access.")
 		}
 	}
 	questions := []struct {
