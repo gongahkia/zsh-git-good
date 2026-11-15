@@ -34,7 +34,9 @@ func structuredResponse(text string, metadata Metadata) (Response, error) {
 	}
 	decoder := json.NewDecoder(strings.NewReader(text))
 	decoder.DisallowUnknownFields()
-	var value struct { Candidates []Candidate `json:"candidates"` }
+	var value struct {
+		Candidates []Candidate `json:"candidates"`
+	}
 	if err := decoder.Decode(&value); err != nil {
 		return Response{}, fmt.Errorf("invalid structured response")
 	}

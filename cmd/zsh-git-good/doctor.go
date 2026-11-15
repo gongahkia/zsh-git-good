@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -287,20 +288,24 @@ func doctorCommand(arguments []string) error {
 	}
 	ollamaReport := map[string]any{"reachable": false, "models": []string{}}
 	if settingsErr == nil {
-		if settings.Provider == "ollama" {
+		if settings.Provider == "ollama" || settings.Provider == "auto" {
 			level := "fail"
 			if settings.ProviderFallback == "deterministic" {
 				level = "warning"
 			}
-			client, clientErr := provider.NewOllama(provider.DefaultOllamaURL, settings.ProviderModel, 250*time.Millisecond)
+			modelName := settings.ProviderModel
+			if modelName == "" {
+				modelName = "discovery"
+			}
+			client, clientErr := provider.NewOllama(provider.DefaultOllamaURL, modelName, 250*time.Millisecond)
 			if clientErr != nil {
 				add("provider", level, clientErr.Error(), "Correct provider settings with setup customize.")
 			} else if models, err := client.Models(context.Background()); err != nil {
-				add("provider", level, "Ollama is unavailable: "+err.Error(), "Start your local Ollama runtime and install the selected model, or select deterministic in setup customize.")
+				add("provider", level, "Ollama is unavailable; deterministic fallback is used when enabled", "Start your local runtime or select an API/harness provider with setup customize.")
 			} else {
 				ollamaReport["reachable"] = true
 				names := []string{}
-				found := false
+				found := settings.Provider == "auto" && settings.ProviderModel == "" && len(models) > 0
 				for _, model := range models {
 					names = append(names, model.Name)
 					found = found || strings.TrimSuffix(model.Name, ":latest") == strings.TrimSuffix(settings.ProviderModel, ":latest")
@@ -312,18 +317,44 @@ func doctorCommand(arguments []string) error {
 					add("provider", "pass", "Local Ollama model is installed: "+settings.ProviderModel, "")
 				}
 			}
-		} else if settings.Provider == "openai" && dataErr == nil {
+		} else if provider.IsCloud(settings.Provider) && dataErr == nil {
 			store, _ := cloud.New(dataPath)
-			grant, err := store.Grant("openai")
-			if err != nil || len(grant.Classes) == 0 {
-				add("cloud_consent", "fail", "Explicit OpenAI context grant is missing or invalid", "Review cloud inspect, then issue an explicit cloud grant for the context classes you want to share.")
-			} else {
-				add("cloud_consent", "pass", "Explicit OpenAI context grant exists", "")
+			grant, err := store.Grant(settings.Provider)
+			level := "fail"
+			if settings.ProviderFallback == "deterministic" {
+				level = "warning"
 			}
-			if strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) == "" {
-				add("cloud_credential", "fail", "OPENAI_API_KEY is unavailable; its value is never printed", "Set the credential in your environment, or select a local provider.")
+			if err != nil || len(grant.Classes) == 0 {
+				add("cloud_consent", level, "Explicit "+settings.Provider+" context grant is missing or invalid", "Review cloud preview, then issue an explicit provider-specific cloud grant.")
 			} else {
-				add("cloud_credential", "pass", "Credential is present (value withheld)", "")
+				add("cloud_consent", "pass", "Explicit "+settings.Provider+" context grant exists", "")
+			}
+			if settings.Provider == "codex" || settings.Provider == "claude-code" || settings.Provider == "opencode" {
+				executable := settings.ProviderExecutable
+				if executable == "" {
+					executable = settings.Provider
+				}
+				if executable == "claude-code" {
+					executable = "claude"
+				}
+				if _, err := exec.LookPath(executable); err != nil {
+					add("provider", level, "Harness executable is unavailable", "Install the CLI separately or configure provider.executable; doctor does not install or launch it.")
+				} else {
+					add("provider", "pass", "Harness executable found; existing login is checked only during authorized generation", "")
+				}
+			} else {
+				keyEnv := settings.ProviderKeyEnv
+				if keyEnv == "" {
+					keyEnv = "OPENAI_API_KEY"
+					if settings.Provider == "anthropic" {
+						keyEnv = "ANTHROPIC_API_KEY"
+					}
+				}
+				if strings.TrimSpace(os.Getenv(keyEnv)) == "" {
+					add("cloud_credential", level, keyEnv+" is unavailable; its value is never printed", "Set the credential in your environment, or select a local provider.")
+				} else {
+					add("cloud_credential", "pass", "Credential is present (value withheld)", "")
+				}
 			}
 		} else {
 			add("provider", "pass", "Selected local provider: "+settings.Provider, "")

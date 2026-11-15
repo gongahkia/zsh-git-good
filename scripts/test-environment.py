@@ -33,6 +33,11 @@ def main():
             path.mkdir(mode=0o700)
             environment[key] = str(path)
         environment.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        # Regression fixtures must not discover or invoke a real local model.
+        preferences = root / "config/zsh-git-good/config.toml"
+        preferences.parent.mkdir(mode=0o700)
+        preferences.write_text('[provider]\nname = "deterministic"\n')
+        preferences.chmod(0o600)
         try:
             return subprocess.run(command, env=environment).returncode
         finally:

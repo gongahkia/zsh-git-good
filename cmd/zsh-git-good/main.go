@@ -763,7 +763,7 @@ func cloudStatus(arguments []string) error {
 
 func cloudGrant(arguments []string) error {
 	if len(arguments) == 0 || !cloud.ValidProvider(arguments[0]) {
-		return errors.New("usage: zsh-git-good cloud grant openai --classes <comma-separated-classes> --confirm [--json]")
+		return errors.New("usage: zsh-git-good cloud grant <provider> --classes <comma-separated-classes> --confirm [--json]")
 	}
 	providerName := arguments[0]
 	flags := flag.NewFlagSet("cloud grant", flag.ContinueOnError)
@@ -772,7 +772,7 @@ func cloudGrant(arguments []string) error {
 	confirm := flags.Bool("confirm", false, "confirm complete replacement of this provider grant")
 	jsonOutput := flags.Bool("json", false, "emit JSON")
 	if err := flags.Parse(arguments[1:]); err != nil || flags.NArg() != 0 || !*confirm || *classesValue == "" {
-		return errors.New("usage: zsh-git-good cloud grant openai --classes <comma-separated-classes> --confirm [--json]")
+		return errors.New("usage: zsh-git-good cloud grant <provider> --classes <comma-separated-classes> --confirm [--json]")
 	}
 	classes := make([]cloud.ContextClass, 0)
 	for _, value := range strings.Split(*classesValue, ",") {
@@ -796,7 +796,7 @@ func cloudGrant(arguments []string) error {
 
 func cloudRevoke(arguments []string) error {
 	if len(arguments) != 1 || !cloud.ValidProvider(arguments[0]) {
-		return errors.New("usage: zsh-git-good cloud revoke openai")
+		return errors.New("usage: zsh-git-good cloud revoke <provider>")
 	}
 	store, err := cloudStore()
 	if err != nil {
@@ -814,7 +814,7 @@ func cloudPreview(arguments []string) error {
 	flags, cwdFlag, jsonOutput := commonFlags("cloud preview")
 	providerName := flags.String("provider", "", "cloud provider")
 	if err := flags.Parse(arguments); err != nil || flags.NArg() != 0 || !cloud.ValidProvider(*providerName) {
-		return errors.New("usage: zsh-git-good cloud preview --provider openai [--cwd <directory>] [--json]")
+		return errors.New("usage: zsh-git-good cloud preview --provider <provider> [--cwd <directory>] [--json]")
 	}
 	cwd, err := resolveCWD(*cwdFlag)
 	if err != nil {

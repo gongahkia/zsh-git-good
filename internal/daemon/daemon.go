@@ -683,34 +683,36 @@ func (server *Server) generateCandidates(ctx context.Context, cwd string, expect
 		return response, provenance, err
 	}
 	response, err = fallback.Generate(ctx, request)
-	if err == nil { noteFallback(&response, selected.Metadata().Name) }
+	if err == nil {
+		noteFallback(&response, selected.Metadata().Name)
+	}
 	return response, nil, err
 }
 
 func (server *Server) generateCloud(ctx context.Context, cwd string, expected gitstate.State, compiled repoctx.Compiled, selected provider.Provider) (provider.Response, *CloudProvenance, error) {
-		if server.cloud == nil {
-			return provider.Response{}, nil, fmt.Errorf("cloud grant storage is unavailable")
-		}
-		grant, err := server.cloud.Grant(selected.Metadata().Name)
-		if err != nil || len(grant.Classes) == 0 {
-			return provider.Response{}, nil, fmt.Errorf("cloud context is not explicitly granted")
-		}
-		transmission, err := compiled.SelectCloud(selected.Metadata().Name, grant.Classes)
-		if err != nil {
-			return provider.Response{}, nil, err
-		}
-		if transmission.TotalBytes == 0 {
-			return provider.Response{}, nil, fmt.Errorf("no selected cloud context is available for the granted classes")
-		}
-		provenance := &CloudProvenance{Provider: transmission.Provider, Classes: transmission.Classes, ContextFingerprint: transmission.ContextFingerprint}
-		request := provider.Request{Context: transmission.Prompt(), ContextFingerprint: transmission.ContextFingerprint}
-		request.Authorized = func(context.Context) bool { return server.cloudAllowed(*provenance) }
-		request.RetryAllowed = func(context.Context) bool { return server.cloudStateCurrent(ctx, cwd, expected) }
-		if !request.Authorized(ctx) || !request.RetryAllowed(ctx) {
-			return provider.Response{}, nil, fmt.Errorf("cloud transmission is no longer authorized for the staged state")
-		}
-		response, err := selected.Generate(ctx, request)
-		return response, provenance, err
+	if server.cloud == nil {
+		return provider.Response{}, nil, fmt.Errorf("cloud grant storage is unavailable")
+	}
+	grant, err := server.cloud.Grant(selected.Metadata().Name)
+	if err != nil || len(grant.Classes) == 0 {
+		return provider.Response{}, nil, fmt.Errorf("cloud context is not explicitly granted")
+	}
+	transmission, err := compiled.SelectCloud(selected.Metadata().Name, grant.Classes)
+	if err != nil {
+		return provider.Response{}, nil, err
+	}
+	if transmission.TotalBytes == 0 {
+		return provider.Response{}, nil, fmt.Errorf("no selected cloud context is available for the granted classes")
+	}
+	provenance := &CloudProvenance{Provider: transmission.Provider, Classes: transmission.Classes, ContextFingerprint: transmission.ContextFingerprint}
+	request := provider.Request{Context: transmission.Prompt(), ContextFingerprint: transmission.ContextFingerprint}
+	request.Authorized = func(context.Context) bool { return server.cloudAllowed(*provenance) }
+	request.RetryAllowed = func(context.Context) bool { return server.cloudStateCurrent(ctx, cwd, expected) }
+	if !request.Authorized(ctx) || !request.RetryAllowed(ctx) {
+		return provider.Response{}, nil, fmt.Errorf("cloud transmission is no longer authorized for the staged state")
+	}
+	response, err := selected.Generate(ctx, request)
+	return response, provenance, err
 }
 
 func (server *Server) generateFallback(ctx context.Context, cwd string, compiled repoctx.Compiled, selectedName string) (provider.Response, error) {
@@ -721,12 +723,16 @@ func (server *Server) generateFallback(ctx context.Context, cwd string, compiled
 		return provider.Response{}, fmt.Errorf("no distinct deterministic fallback is configured")
 	}
 	response, err := fallback.Generate(ctx, provider.Request{CWD: cwd, Context: compiled.Prompt(), ContextFingerprint: compiled.ContextFingerprint, Evidence: compiled.Evidence(), StagedPatch: compiled.StagedPatch()})
-	if err == nil { noteFallback(&response, selectedName) }
+	if err == nil {
+		noteFallback(&response, selectedName)
+	}
 	return response, err
 }
 
 func noteFallback(response *provider.Response, selectedName string) {
-	if response.Metadata.Settings == nil { response.Metadata.Settings = map[string]string{} }
+	if response.Metadata.Settings == nil {
+		response.Metadata.Settings = map[string]string{}
+	}
 	response.Metadata.Settings["fallback_from"] = selectedName
 }
 
@@ -1429,7 +1435,9 @@ func (server *Server) removeCachePathLocked(fingerprint string, counter *int) {
 
 func (server *Server) expired(record Record) bool {
 	maxAge := server.settings.CacheMaxAge
-	if record.Provider.Settings["fallback_from"] != "" && maxAge > 30*time.Second { maxAge = 30*time.Second }
+	if record.Provider.Settings["fallback_from"] != "" && maxAge > 30*time.Second {
+		maxAge = 30 * time.Second
+	}
 	return record.CreatedAt.IsZero() || time.Since(record.CreatedAt) > maxAge
 }
 

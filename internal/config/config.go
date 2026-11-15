@@ -203,7 +203,7 @@ func Parse(content []byte, path string) (settings Settings, resultErr error) {
 			return Settings{}, fmt.Errorf("invalid config %s: provider.model must be a string", path)
 		}
 		settings.ProviderModel = unquote(value)
-		if !safeProviderModel(settings.ProviderModel) {
+		if settings.ProviderModel != "" && !safeProviderModel(settings.ProviderModel) {
 			return Settings{}, fmt.Errorf("invalid config %s: provider.model contains unsupported characters", path)
 		}
 	}

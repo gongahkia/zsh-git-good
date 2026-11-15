@@ -38,7 +38,7 @@ func TestLoadRejectsUnsafeProviderConfiguration(t *testing.T) {
 	for _, content := range []string{
 		"[provider]\nname = \"ollama\"\n",
 		"[provider]\nname = \"cloud\"\n",
-		"[provider]\nname = \"openai\"\nmodel = \"gpt-5\"\n",
+		"[provider]\nname = \"openai\"\n",
 		"[provider]\napi_key = \"not-allowed\"\n",
 		"[provider]\nmodel = \"http://example.invalid/model\"\n",
 		"[provider]\ntimeout = \"100ms\"\n",

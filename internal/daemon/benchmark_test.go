@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/gongahkia/zsh-git-good/internal/candidate"
-	"github.com/gongahkia/zsh-git-good/internal/config"
 	"github.com/gongahkia/zsh-git-good/internal/gitstate"
 	"github.com/gongahkia/zsh-git-good/internal/grounding"
 	"github.com/gongahkia/zsh-git-good/internal/ipc"
@@ -38,7 +37,7 @@ func BenchmarkWarmLookupRoundTrip(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	settings := config.Default()
+	settings := deterministicSettings()
 	settings.IdleTimeout = time.Minute
 	server := New(settings, socket, cacheDir)
 	go func() { _ = server.serve(listener) }()

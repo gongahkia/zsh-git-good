@@ -75,7 +75,7 @@ func TestExplainCommandReportsGroundingForPreparedCandidate(t *testing.T) {
 	serverContext, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- daemon.Serve(serverContext, config.Default(), repository) }()
+	go func() { done <- daemon.Serve(serverContext, deterministicTestSettings(), repository) }()
 	defer func() {
 		cancel()
 		select {
@@ -297,7 +297,7 @@ func TestActivityEmitCommandUsesConsentAndRedactsProducerData(t *testing.T) {
 	serverContext, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- daemon.Serve(serverContext, config.Default(), "") }()
+	go func() { done <- daemon.Serve(serverContext, deterministicTestSettings(), "") }()
 	defer func() {
 		cancel()
 		select {
@@ -422,7 +422,7 @@ func startComposeDaemon(t *testing.T, repository string) func() {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	serverContext, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- daemon.Serve(serverContext, config.Default(), repository) }()
+	go func() { done <- daemon.Serve(serverContext, deterministicTestSettings(), repository) }()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := captureCommandOutput(func() error { return run([]string{"candidates", "--cwd", repository, "--json"}) }); err == nil {
@@ -580,4 +580,10 @@ func TestDoctorFailsForInvalidConfigAndExplainsTheCause(t *testing.T) {
 	if report.Installation.ConfigValid || !strings.Contains(report.Installation.Problem, "provider.name") {
 		t.Fatalf("report=%#v", report)
 	}
+}
+
+func deterministicTestSettings() config.Settings {
+	settings := config.Default()
+	settings.Provider = "deterministic"
+	return settings
 }

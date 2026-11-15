@@ -49,7 +49,7 @@ func TestObservePublishesAtomicScopedCandidates(t *testing.T) {
 	if info, err := os.Stat(server.cachePath(firstRecord.Fingerprint)); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("cache permissions: info=%v err=%v", info, err)
 	}
-	restarted := New(config.Default(), filepath.Join(t.TempDir(), "unused.sock"), server.cacheDir)
+	restarted := New(deterministicSettings(), filepath.Join(t.TempDir(), "unused.sock"), server.cacheDir)
 	if reply := restarted.observe(first); reply.Status != "ready" {
 		t.Fatalf("cold content-addressed cache lookup = %#v", reply)
 	}
@@ -83,7 +83,7 @@ func TestPrepareForEvaluationUsesDaemonPublicationAndLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	daemonGit(t, repository, "add", "validation.go")
-	record, err := PrepareForEvaluation(context.Background(), config.Default(), repository, filepath.Join(t.TempDir(), "cache"))
+	record, err := PrepareForEvaluation(context.Background(), deterministicSettings(), repository, filepath.Join(t.TempDir(), "cache"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +537,7 @@ func TestServeExitsAfterIdleTimeout(t *testing.T) {
 	runtimeDir, cacheDir := filepath.Join(t.TempDir(), "runtime"), filepath.Join(t.TempDir(), "cache")
 	t.Setenv("ZSH_GIT_GOOD_RUNTIME_DIR", runtimeDir)
 	t.Setenv("ZSH_GIT_GOOD_CACHE_DIR", cacheDir)
-	settings := config.Default()
+	settings := deterministicSettings()
 	settings.IdleTimeout = 80 * time.Millisecond
 	done := make(chan error, 1)
 	go func() { done <- Serve(context.Background(), settings, "") }()
@@ -580,7 +580,7 @@ func TestPrepareSocketRefusesRegularFile(t *testing.T) {
 
 func TestCacheGarbageCollectionEnforcesCountAndAge(t *testing.T) {
 	root := t.TempDir()
-	settings := config.Default()
+	settings := deterministicSettings()
 	settings.CacheMaxRecords = 2
 	settings.CacheMaxAge = time.Hour
 	server := New(settings, filepath.Join(root, "daemon.sock"), root)
@@ -619,7 +619,7 @@ func TestCacheGarbageCollectionEnforcesCountAndAge(t *testing.T) {
 
 func TestCacheGarbageCollectionRemovesCorruptAndStaleRecords(t *testing.T) {
 	root := t.TempDir()
-	server := New(config.Default(), filepath.Join(root, "daemon.sock"), root)
+	server := New(deterministicSettings(), filepath.Join(root, "daemon.sock"), root)
 	corruptFingerprint := strings.Repeat("d", 64)
 	if err := os.WriteFile(server.cachePath(corruptFingerprint), []byte("not JSON"), 0o600); err != nil {
 		t.Fatal(err)
@@ -649,7 +649,7 @@ func TestCacheGarbageCollectionRemovesCorruptAndStaleRecords(t *testing.T) {
 
 func TestCacheGarbageCollectionEnforcesByteLimit(t *testing.T) {
 	root := t.TempDir()
-	settings := config.Default()
+	settings := deterministicSettings()
 	settings.CacheMaxRecords = 512
 	settings.CacheMaxBytes = 64 * 1024
 	server := New(settings, filepath.Join(root, "daemon.sock"), root)
@@ -675,7 +675,7 @@ func TestCacheGarbageCollectionEnforcesByteLimit(t *testing.T) {
 
 func TestCacheDoesNotRememberAnEvictedRecord(t *testing.T) {
 	root := t.TempDir()
-	settings := config.Default()
+	settings := deterministicSettings()
 	settings.CacheMaxRecords = 1
 	server := New(settings, filepath.Join(root, "daemon.sock"), root)
 	newer := cacheRecord("a", time.Now())
@@ -744,7 +744,7 @@ func testServer(t *testing.T) (*Server, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := config.Default()
+	settings := deterministicSettings()
 	settings.IdleTimeout = time.Minute
 	server := New(settings, socket, cacheDir)
 	go func() { _ = server.serve(listener) }()
@@ -818,4 +818,11 @@ func daemonGit(t *testing.T, cwd string, arguments ...string) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", arguments, err, output)
 	}
+}
+
+// deterministicSettings keeps regression fixtures independent of installed models.
+func deterministicSettings() config.Settings {
+	settings := config.Default()
+	settings.Provider = "deterministic"
+	return settings
 }

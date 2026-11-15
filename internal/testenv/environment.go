@@ -89,6 +89,14 @@ func Isolate() (func(), error) {
 	if err := set("GIT_CONFIG_NOSYSTEM", "1"); err != nil {
 		return nil, err
 	}
+	// Fixtures opt into the deterministic control instead of discovering real models.
+	preferences := filepath.Join(root, "config", "zsh-git-good", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(preferences), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(preferences, []byte("[provider]\nname = \"deterministic\"\n"), 0o600); err != nil {
+		return nil, err
+	}
 	ready = true
 	return cleanup, nil
 }

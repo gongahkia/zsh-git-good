@@ -81,7 +81,7 @@ func TestRepairQuarantinesOnlyInvalidPreferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settings.Provider != "deterministic" || settings.OllamaOutputTokens != 512 || settings.CycleKeybinding != "^X#" || settings.OllamaContextTokens != Default().OllamaContextTokens {
+	if settings.Provider != Default().Provider || settings.OllamaOutputTokens != 512 || settings.CycleKeybinding != "^X#" || settings.OllamaContextTokens != Default().OllamaContextTokens {
 		t.Fatalf("repair lost valid choices or enabled a provider: %+v\n%s", settings, repair.Content)
 	}
 	for _, expected := range []string{"# keep my choices", "output_tokens = 512 # useful", "# name = 'ollama' # model is absent", "# context_tokens = 2 # invalid", "# unknown = 'typo'"} {

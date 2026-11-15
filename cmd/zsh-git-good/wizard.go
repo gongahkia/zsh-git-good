@@ -55,6 +55,15 @@ func (wizard wizard) preferences(settings config.Settings, values preferenceFlag
 		return err
 	}
 	values["provider.name"] = provider
+	if provider != "openai-compatible" {
+		values["provider.base_url"] = ""
+	}
+	if provider != settings.Provider {
+		values["provider.api_key_env"], values["provider.executable"] = "", ""
+	}
+	if provider == "auto" && settings.Provider != "auto" && settings.Provider != "ollama" {
+		values["provider.model"] = ""
+	}
 	if provider != "auto" && provider != "deterministic" && provider != "deterministic-baseline" {
 		model, err := wizard.ask("Model identifier (already installed for Ollama)", settings.ProviderModel, nil)
 		if err != nil {
@@ -69,10 +78,14 @@ func (wizard wizard) preferences(settings config.Settings, values preferenceFlag
 		values["provider.reasoning_effort"] = "lowest"
 		if provider == "openai-compatible" {
 			baseURL, err := wizard.ask("Compatible API base URL (HTTPS)", settings.ProviderBaseURL, nil)
-			if err != nil { return err }
+			if err != nil {
+				return err
+			}
 			values["provider.base_url"] = baseURL
 			keyEnv, err := wizard.ask("API key environment variable name", "OPENAI_API_KEY", nil)
-			if err != nil { return err }
+			if err != nil {
+				return err
+			}
 			values["provider.api_key_env"] = keyEnv
 		}
 		if provider != "ollama" {

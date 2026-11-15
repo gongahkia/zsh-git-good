@@ -74,7 +74,7 @@ func TestDoctorFixPreservesValidPreferencesAndRequiresExplicitReenableAfterCorru
 		t.Fatalf("repairs not recorded: %s %v", output, err)
 	}
 	settings, err := config.Load()
-	if err != nil || settings.Provider != "deterministic" || settings.CandidateCount != 2 {
+	if err != nil || settings.Provider != config.Default().Provider || settings.CandidateCount != 2 {
 		t.Fatalf("repair lost a valid choice or enabled cloud: %+v %v", settings, err)
 	}
 	decision, err := control.Check(controlsPath, "")

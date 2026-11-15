@@ -66,7 +66,7 @@ func TestEvaluationUsesExplicitMessageDefaultsRatherThanAmbientDogfoodingPrefere
 		t.Fatal(err)
 	}
 	repository := daemonRepository(t, "evaluation.go")
-	record, err := PrepareForEvaluation(context.Background(), config.Default(), repository, t.TempDir())
+	record, err := PrepareForEvaluation(context.Background(), deterministicSettings(), repository, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

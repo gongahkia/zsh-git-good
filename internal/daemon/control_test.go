@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gongahkia/zsh-git-good/internal/config"
 	"github.com/gongahkia/zsh-git-good/internal/control"
 	"github.com/gongahkia/zsh-git-good/internal/ipc"
 	"github.com/gongahkia/zsh-git-good/internal/provider"
@@ -16,7 +15,7 @@ import (
 func TestControlsImmediatelyGateCachedLookupWithoutNotification(t *testing.T) {
 	repository := daemonRepository(t, "controls.go")
 	state := daemonSnapshot(t, repository)
-	server := New(config.Default(), "", t.TempDir())
+	server := New(deterministicSettings(), "", t.TempDir())
 	server.controlPath = filepath.Join(t.TempDir(), "data", "controls.json")
 	server.generate(context.Background(), state, repository, 1)
 	request := ipc.Request{Fingerprint: state.Fingerprint, Repository: state.RepoID, Worktree: state.WorktreeID}
@@ -43,7 +42,7 @@ func TestControlsImmediatelyGateCachedLookupWithoutNotification(t *testing.T) {
 func TestDisableDuringGenerationPreventsPublication(t *testing.T) {
 	repository := daemonRepository(t, "controls.go")
 	state := daemonSnapshot(t, repository)
-	server := New(config.Default(), "", t.TempDir())
+	server := New(deterministicSettings(), "", t.TempDir())
 	server.controlPath = filepath.Join(t.TempDir(), "data", "controls.json")
 	blocked := &controlBlockingProvider{started: make(chan struct{}), resume: make(chan struct{})}
 	server.provider, server.fallback = blocked, nil
@@ -71,7 +70,7 @@ func TestDisableDuringGenerationPreventsPublication(t *testing.T) {
 func TestStopCancelsAndDrainsGenerationBeforeReturning(t *testing.T) {
 	repository := daemonRepository(t, "shutdown.go")
 	state := daemonSnapshot(t, repository)
-	server := New(config.Default(), "", t.TempDir())
+	server := New(deterministicSettings(), "", t.TempDir())
 	defer server.Close()
 	blocked := &controlBlockingProvider{started: make(chan struct{}), resume: make(chan struct{})}
 	server.provider, server.fallback = blocked, nil

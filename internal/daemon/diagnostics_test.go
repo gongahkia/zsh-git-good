@@ -3,14 +3,12 @@ package daemon
 import (
 	"encoding/json"
 	"testing"
-
-	"github.com/gongahkia/zsh-git-good/internal/config"
 )
 
 func TestDiagnosticsDistinguishUnpreparedFailedAndPolicyStates(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	repository := daemonRepository(t, "facts.go")
-	server := New(config.Default(), "", t.TempDir())
+	server := New(deterministicSettings(), "", t.TempDir())
 	state := daemonSnapshot(t, repository)
 	check := func(expected string) {
 		t.Helper()

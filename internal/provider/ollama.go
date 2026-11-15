@@ -240,5 +240,5 @@ func (ollama *Ollama) request(ctx context.Context, method, path string, input an
 }
 
 func responseSchema() map[string]any {
-	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"candidates"}, "properties": map[string]any{"candidates": map[string]any{"type": "array", "minItems": 1, "maxItems": 3, "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"type", "subject", "evidence_ids"}, "properties": map[string]any{"type": map[string]string{"type": "string"}, "scope": map[string]string{"type": "string"}, "subject": map[string]string{"type": "string"}, "evidence_ids": map[string]any{"type": "array", "items": map[string]string{"type": "string"}}}}}}}
+	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"candidates"}, "properties": map[string]any{"candidates": map[string]any{"type": "array", "minItems": 1, "maxItems": 3, "items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"type", "scope", "subject", "evidence_ids"}, "properties": map[string]any{"type": map[string]string{"type": "string"}, "scope": map[string]string{"type": "string"}, "subject": map[string]string{"type": "string"}, "evidence_ids": map[string]any{"type": "array", "items": map[string]string{"type": "string"}}}}}}}
 }
