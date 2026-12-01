@@ -11,11 +11,36 @@ import (
 // Diagnostic is an explicitly requested repository view. Interactive lookup
 // remains silent and never waits for generation or diagnostics.
 type Diagnostic struct {
-	Status      string `json:"status"`
-	Reason      string `json:"reason"`
-	Action      string `json:"action"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Provider    string `json:"provider,omitempty"`
+	Status       string `json:"status"`
+	Reason       string `json:"reason"`
+	Action       string `json:"action"`
+	Fingerprint  string `json:"fingerprint,omitempty"`
+	Provider     string `json:"provider,omitempty"`
+	FallbackFrom string `json:"fallback_from,omitempty"`
+}
+
+// GenerationStatus counts local model failures for the daemon lifetime,
+// including attempts that recovered through deterministic fallback.
+type GenerationStatus struct {
+	Timeouts          uint64 `json:"timeouts"`
+	InvalidResponses  uint64 `json:"invalid_responses"`
+	GroundingFailures uint64 `json:"grounding_failures"`
+	TransportErrors   uint64 `json:"transport_errors"`
+}
+
+func (server *Server) noteGenerationFailure(kind string) {
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	switch kind {
+	case "timeout":
+		server.generationStatus.Timeouts++
+	case "invalid_response", "invalid_json", "invalid_candidate", "output_truncated":
+		server.generationStatus.InvalidResponses++
+	case "grounding", "grounding_conflict":
+		server.generationStatus.GroundingFailures++
+	case "transport":
+		server.generationStatus.TransportErrors++
+	}
 }
 
 func (server *Server) diagnose(cwd string) ipc.Reply {
@@ -35,6 +60,8 @@ func (server *Server) diagnose(cwd string) ipc.Reply {
 			var record Record
 			if json.Unmarshal(reply.Payload, &record) == nil {
 				diagnostic.Provider = record.Provider.Name
+				diagnostic.FallbackFrom = record.Provider.Settings["fallback_from"]
+				diagnostic.Reason = record.Provider.Settings["fallback_reason"]
 				if record.Policy.Body == "required" {
 					diagnostic.Status = "body_required"
 				}

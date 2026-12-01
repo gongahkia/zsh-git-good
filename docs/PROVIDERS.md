@@ -18,11 +18,41 @@ still discards obsolete work. Successful model output is validated, grounded,
 and ranked before publication. Fallback metadata records `fallback_from`; it
 has no cloud provenance and expires after at most 30 seconds so the next
 observation can retry the model. A cloud grant change also removes that
-provider's fallback records. Typing never generates or retries inference.
+provider's fallback records. With fallback enabled, a loopback model that takes
+more than 200 ms to respond can have a deterministic candidate published while
+it runs. Grounded model output can become the next lookup result. A local
+suggestion already on screen stays eligible for acceptance while its staged
+fingerprint still matches. Typing reads the prepared record.
 
 `deterministic` and `deterministic-baseline` remain selectable offline controls
 for evaluation and existing configurations; normal model-first use selects
 `auto` or a model provider.
+
+### Staged validation changes
+
+The staged-facts generator can describe a changed rejection guard in Go,
+Python, JavaScript, or TypeScript. A test must call the same function with a
+literal input that triggers the changed condition and assert the corresponding
+rejection. Supported assertions include Go `errors.Is`, Python
+`unittest.assertRaisesRegex` and `pytest.raises`, and Node `assert.throws`.
+The matcher reads small complete blobs from the staged tree for files whose
+changes appear in the bounded patch. This analysis stays local.
+
+A unique source-and-test pair can lead the candidate list when the source
+file is the main implementation change. The subject describes the input and
+rejection without quoting error messages. Ambiguous pairs, incomplete staged
+evidence, or assertions covering an already rejected input use the ordinary
+staged-facts ranking. The tool treats the assertion as source evidence and
+leaves test execution to the developer.
+
+For JavaScript and ES modules, the generator also recognizes a tightened
+integer array-length cap when the comparison otherwise stays the same. A
+staged Node test must call the same function with an array-valued field whose
+length exceeds the new cap and fits within the old one. Supported inputs include
+distinct literal strings and arrays with a fixed length and indexed string
+values. Direct object arguments
+and tagged dispatch with a simple table of test cases are supported. Unclear
+comparisons and witnesses leave the ordinary suggestions in place.
 
 | Provider | Transport and authentication | Lowest-effort behavior |
 | --- | --- | --- |
@@ -198,19 +228,40 @@ production runtime/model distribution is available.
 
 ## Local generation budgets
 
+Ollama requests one short subject with a commit type and a numbered staged
+change. The daemon maps the number back to the corresponding evidence and
+applies the ordinary shell validation, repository preferences, and grounding
+checks. The prompt uses up to 920 bytes of staged evidence. It keeps complete
+hunks and prioritizes an implementation change with a related test when both
+fit. If a newly called declaration in the same file cannot fit in full, the
+changed lines and a short excerpt from the declaration can share one row.
+A verified literal default includes its before and after values. An explicit
+value claim for that default on the same evidence row is withheld when those
+values contradict it.
+The general context inventory can include additional sources that the compact
+local request leaves out.
+
 The optional `[ollama]` section accepts `context_tokens` (1024–32768, default
-4096), `output_tokens` (64–2048, default 256), `keep_alive` (0s–30m, default
-5m), and `cold_timeout` (1s–2m, default 30s). `[provider] timeout` remains the
+4096), `output_tokens` (64–2048, default 256), `threads` (1–64, with 0 leaving
+the choice to Ollama), `keep_alive` (0s–30m, default 5m), and `cold_timeout`
+(1s–2m, default 30s). `[provider] timeout` remains the
 warm deadline. An expired keep-alive uses the cold deadline; caller cancellation
 and evaluation deadlines still take precedence. No model is loaded at setup.
 
 Successful provider metadata includes API load/prompt/generation durations,
-token counts, and a bounded stop reason. Truncated structured output is rejected
+token counts, evidence bytes, and a bounded stop reason. Daemon `status --json`
+counts timeouts, invalid responses, transport errors, and candidates withheld
+by grounding separately, including local attempts that recovered through
+fallback. Truncated structured output is rejected
 explicitly; errors omit model text and staged content. These timings diagnose
 runtime behavior; qualification still requires real hardware and human review.
 
 The deterministic fallback provider prefers factual staged dependency
-version changes, newly added declarations, and named file/status summaries.
+version changes, verified guards and limits, and literal behavior facts.
+It can identify a single changed default in Go, Python, JavaScript or
+TypeScript, or a newly handled Go error that returns nil on a specific
+`errors.Is` branch. It checks both Git snapshots before preferring those
+facts and keeps declaration and file summaries when evidence is ambiguous.
 It reads only the compiler's bounded redacted patch and path evidence; a
 truncated patch contributes no semantic facts. Alternatives remain subject to
 normal grounding and policy. `deterministic-baseline` selects the unchanged

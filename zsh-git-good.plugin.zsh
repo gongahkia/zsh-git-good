@@ -1,6 +1,8 @@
 # zsh-git-good is intentionally a strategy provider, not a git wrapper.
 
-if (( ! ${+functions[_zsh_autosuggest_fetch_suggestion]} )); then
+if (( ! ${+functions[_zsh_autosuggest_fetch_suggestion]} || ! ${+functions[_zsh_autosuggest_suggest]} ||
+      ! ${+functions[_zsh_autosuggest_accept]} || ! ${+functions[_zsh_autosuggest_partial_accept]} ||
+      ! ${+functions[_zsh_autosuggest_execute]} )); then
   typeset -g ZSH_GIT_GOOD_DEPENDENCY_ERROR='zsh-git-good requires zsh-autosuggestions; source it before zsh-git-good.plugin.zsh'
   print -u2 -- "$ZSH_GIT_GOOD_DEPENDENCY_ERROR"
   return 0
@@ -10,12 +12,12 @@ if (( ${+_ZSH_GIT_GOOD_LOADED} )); then
   return 0
 fi
 typeset -g _ZSH_GIT_GOOD_LOADED=1
-typeset -g ZSH_GIT_GOOD_PLUGIN_CONTRACT=2
+typeset -g ZSH_GIT_GOOD_PLUGIN_CONTRACT=3
 
 typeset -g ZSH_GIT_GOOD_CYCLE=${ZSH_GIT_GOOD_CYCLE:-0}
 if (( ! ${+ZSH_GIT_GOOD_CYCLE_KEYBINDING} )); then
   ZSH_GIT_GOOD_CYCLE_KEYBINDING="$(command zsh-git-good config cycle-keybinding 2>/dev/null || true)"
-  [[ -n $ZSH_GIT_GOOD_CYCLE_KEYBINDING ]] || ZSH_GIT_GOOD_CYCLE_KEYBINDING='^Xg'
+  [[ -n $ZSH_GIT_GOOD_CYCLE_KEYBINDING ]] || ZSH_GIT_GOOD_CYCLE_KEYBINDING=auto
 fi
 
 if (( ! ${+ZSH_GIT_GOOD_CYCLE_KEYMAPS} )); then
@@ -38,11 +40,80 @@ _zsh_autosuggest_strategy_git-good() {
   _zsh_git_good_maybe_commit "$1" || return 0
   local -a arguments
   arguments=(suggest --cwd "$PWD" --buffer "$1" --cycle "${ZSH_GIT_GOOD_CYCLE:-0}")
+  (( ${funcstack[(Ie)_zsh_autosuggest_fetch_suggestion]} )) && arguments+=(--shell-token)
   [[ ${ZSH_GIT_GOOD_CYCLING:-0} == 1 ]] && arguments+=(--no-start)
   local result
   result="$(command zsh-git-good "${arguments[@]}" 2>/dev/null)" || return 0
   [[ $result == "$1"* ]] || return 0
   typeset -g suggestion="$result"
+}
+
+# The autosuggestions subprocess returns only text. Carry the exact staged
+# identity alongside it and remove the token before giving text to ZLE.
+_zsh_git_good_autosuggest_suggest() {
+  emulate -L zsh
+  setopt extendedglob
+  local value=$1 fingerprint=${1##*$'\x1f'}
+  unset _ZSH_GIT_GOOD_RENDERED
+  if [[ $value == *$'\x1f'* && ${#fingerprint} == 64 && $fingerprint == [0-9a-f]## ]]; then
+    local rendered=${value%$'\x1f'*}
+    if [[ -n $BUFFER && $rendered == "$BUFFER"* ]]; then
+      typeset -g _ZSH_GIT_GOOD_RENDERED="$value"
+      value=$rendered
+    else
+      value=''
+    fi
+  fi
+  _zsh_git_good_original_suggest "$value"
+}
+
+_zsh_git_good_check_visible() {
+  [[ -n ${_ZSH_GIT_GOOD_RENDERED:-} && -n ${POSTDISPLAY:-} ]] || return 0
+  local rendered=${_ZSH_GIT_GOOD_RENDERED%$'\x1f'*} verified
+  if [[ ${ZSH_GIT_GOOD_DISABLED:-0} != 1 && "$BUFFER$POSTDISPLAY" == "$rendered" ]]; then
+    verified="$(command zsh-git-good suggest --no-start --cwd "$PWD" --buffer "$BUFFER" --verify "$_ZSH_GIT_GOOD_RENDERED" 2>/dev/null)" || verified=''
+    [[ $verified == "$rendered" ]] && return 0
+  fi
+  POSTDISPLAY=''
+  unset _ZSH_GIT_GOOD_RENDERED
+  return 1
+}
+
+_zsh_git_good_autosuggest_accept() {
+  local end=$#BUFFER
+  [[ $KEYMAP == vicmd ]] && (( end -= 1 ))
+  if (( CURSOR == end )); then
+    _zsh_git_good_check_visible || true
+  fi
+  _zsh_git_good_original_accept "$@"
+}
+
+_zsh_git_good_autosuggest_partial_accept() {
+  _zsh_git_good_check_visible || true
+  _zsh_git_good_original_partial_accept "$@"
+}
+
+_zsh_git_good_autosuggest_execute() {
+  _zsh_git_good_check_visible || return 0
+  _zsh_git_good_original_execute "$@"
+}
+
+_zsh_git_good_autosuggest_hooks() {
+  local action upstream wrapper saved
+  for action in suggest accept partial_accept execute; do
+    upstream="_zsh_autosuggest_$action"
+    wrapper="_zsh_git_good_autosuggest_$action"
+    saved="_zsh_git_good_original_$action"
+    if [[ $1 == install ]]; then
+      functions -c "$upstream" "$saved"
+      functions -c "$wrapper" "$upstream"
+    else
+      if [[ $functions[$upstream] == $functions[$wrapper] ]]; then
+        functions -c "$saved" "$upstream"
+        unfunction "$saved"
+      fi
+    fi
+  done
 }
 
 _zsh_git_good_activity_classify() {
@@ -124,6 +195,7 @@ _zsh_git_good_activity_git_state() {
 
 _zsh_git_good_observe() {
   local exit_status=$?
+  unset _ZSH_GIT_GOOD_RENDERED
   if [[ ${ZSH_GIT_GOOD_DISABLED:-0} == 1 ]]; then
     unset ZSH_GIT_GOOD_ACTIVITY_CLASS ZSH_GIT_GOOD_ACTIVITY_STARTED ZSH_GIT_GOOD_ACTIVITY_GIT_COMMIT ZSH_GIT_GOOD_LEARNING_COMMIT
     return 0
@@ -150,17 +222,28 @@ _zsh_git_good_cycle_widget() {
 }
 
 _zsh_git_good_bind_cycle() {
-  [[ ${ZSH_GIT_GOOD_CYCLE_KEYBINDING:-} == 'none' ]] && return 0
-  [[ -n ${ZSH_GIT_GOOD_CYCLE_KEYBINDING:-} ]] || return 0
+  local binding keymap key=${ZSH_GIT_GOOD_CYCLE_KEYBINDING:-none}
+  if [[ $key == auto ]]; then
+    key=none
+    local choice
+    for choice in '^X^G' '^Xj' '^X,'; do
+      for keymap in "${ZSH_GIT_GOOD_CYCLE_KEYMAPS[@]}"; do
+        binding="$(bindkey -M "$keymap" "$choice" 2>/dev/null)" || continue 2
+        [[ $binding == *' undefined-key' ]] || continue 2
+      done
+      key=$choice
+      break
+    done
+  fi
+  typeset -g _ZSH_GIT_GOOD_CYCLE_KEY="$key"
+  [[ $key == none ]] && return 0
   typeset -gA _ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS
-  local binding keymap
-  typeset -g _ZSH_GIT_GOOD_CYCLE_KEY="$ZSH_GIT_GOOD_CYCLE_KEYBINDING"
   zle -N zsh-git-good-cycle _zsh_git_good_cycle_widget
   for keymap in "${ZSH_GIT_GOOD_CYCLE_KEYMAPS[@]}"; do
     [[ $keymap == emacs || $keymap == viins || $keymap == vicmd ]] || continue
-    binding="$(bindkey -M "$keymap" "$ZSH_GIT_GOOD_CYCLE_KEYBINDING" 2>/dev/null)" || continue
+    binding="$(bindkey -M "$keymap" "$key" 2>/dev/null)" || continue
     _ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS[$keymap]="${binding##* }"
-    bindkey -M "$keymap" "$ZSH_GIT_GOOD_CYCLE_KEYBINDING" zsh-git-good-cycle
+    bindkey -M "$keymap" "$key" zsh-git-good-cycle
   done
 }
 
@@ -170,19 +253,24 @@ zsh_git_good_unload() {
   add-zsh-hook -d precmd _zsh_git_good_observe
   add-zsh-hook -d preexec _zsh_git_good_activity_preexec
   ZSH_AUTOSUGGEST_STRATEGY=(${ZSH_AUTOSUGGEST_STRATEGY:#git-good})
-  if [[ -n ${_ZSH_GIT_GOOD_CYCLE_KEY:-} ]]; then
+  if (( ${+_ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS} )); then
     local keymap
     for keymap in "${(@k)_ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS}"; do
-      bindkey -M "$keymap" "$_ZSH_GIT_GOOD_CYCLE_KEY" "${_ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS[$keymap]}"
+      if [[ $(bindkey -M "$keymap" "$_ZSH_GIT_GOOD_CYCLE_KEY") == *' zsh-git-good-cycle' ]]; then
+        bindkey -M "$keymap" "$_ZSH_GIT_GOOD_CYCLE_KEY" "${_ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS[$keymap]}"
+      fi
     done
   fi
-  unset _ZSH_GIT_GOOD_LOADED _ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS _ZSH_GIT_GOOD_CYCLE_KEY ZSH_GIT_GOOD_PLUGIN_CONTRACT
+  _zsh_git_good_autosuggest_hooks remove
+  unset _ZSH_GIT_GOOD_LOADED _ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS _ZSH_GIT_GOOD_CYCLE_KEY ZSH_GIT_GOOD_PLUGIN_CONTRACT _ZSH_GIT_GOOD_RENDERED
   zle -D zsh-git-good-cycle 2>/dev/null
   unset ZSH_GIT_GOOD_ACTIVITY_CLASS ZSH_GIT_GOOD_ACTIVITY_STARTED ZSH_GIT_GOOD_ACTIVITY_GIT_COMMIT ZSH_GIT_GOOD_LEARNING_COMMIT
   unfunction _zsh_git_good_maybe_commit _zsh_autosuggest_strategy_git-good _zsh_git_good_activity_classify _zsh_git_good_activity_emit _zsh_git_good_activity_preexec _zsh_git_good_learning_prepare _zsh_git_good_learning_commit _zsh_git_good_activity_finish _zsh_git_good_activity_git_state _zsh_git_good_observe _zsh_git_good_commit_context _zsh_git_good_cycle_widget _zsh_git_good_bind_cycle
+  unfunction _zsh_git_good_autosuggest_hooks _zsh_git_good_autosuggest_suggest _zsh_git_good_autosuggest_accept _zsh_git_good_autosuggest_partial_accept _zsh_git_good_autosuggest_execute _zsh_git_good_check_visible
 }
 
 ZSH_AUTOSUGGEST_STRATEGY=(git-good "${ZSH_AUTOSUGGEST_STRATEGY[@]}")
+_zsh_git_good_autosuggest_hooks install
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _zsh_git_good_observe
 add-zsh-hook preexec _zsh_git_good_activity_preexec

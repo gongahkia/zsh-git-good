@@ -50,6 +50,7 @@ func AdaptPreferences(response Response, evidence []repoctx.Evidence, policy con
 				}
 				short := value
 				short.Subject = verb + " " + path.Base(item.Path)
+				short.EvidencePriority = 0
 				if len(short.Subject) <= 120 && messageLength(short) <= policy.LineLength {
 					value = short
 					break

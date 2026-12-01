@@ -54,13 +54,16 @@ func TestInteractiveProbesObserveActualPluginAndStrictBrokenConfigFallback(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	rc := "setopt errexit nounset\npath=(" + Quote(bin) + " $path)\n_zsh_autosuggest_fetch_suggestion() { :; }\nZSH_AUTOSUGGEST_USE_ASYNC=1\nZSH_AUTOSUGGEST_STRATEGY=(history)\nsource " + Quote(plugin) + "\n"
+	rc := "setopt errexit nounset\npath=(" + Quote(bin) + " $path)\n" +
+		"_zsh_autosuggest_fetch_suggestion() { :; }\n_zsh_autosuggest_suggest() { :; }\n" +
+		"_zsh_autosuggest_accept() { :; }\n_zsh_autosuggest_partial_accept() { :; }\n_zsh_autosuggest_execute() { :; }\n" +
+		"ZSH_AUTOSUGGEST_USE_ASYNC=1\nZSH_AUTOSUGGEST_STRATEGY=(history)\nsource " + Quote(plugin) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte(rc), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, login := range []bool{false, true} {
 		report, err := Probe(context.Background(), login, shellEnvironment(t, dir))
-		if err != nil || !report.Loaded || !report.DependencyLoaded || !report.Async || report.PluginContract != PluginContract || len(report.Strategies) == 0 || report.Strategies[0] != "git-good" || report.CycleBinding != "^Xg" {
+		if err != nil || !report.Loaded || !report.DependencyLoaded || !report.Async || report.PluginContract != PluginContract || len(report.Strategies) == 0 || report.Strategies[0] != "git-good" || report.CycleBinding != "^X^G" {
 			t.Fatalf("actual shell activation: %+v %v", report, err)
 		}
 		if !strings.HasSuffix(report.PluginSource, "zsh-git-good.plugin.zsh") || !strings.Contains(report.Bindings["emacs"], "zsh-git-good-cycle") || report.Binary != filepath.Join(bin, "zsh-git-good") {

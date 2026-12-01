@@ -12,7 +12,7 @@ import (
 type Deterministic struct{ Baseline bool }
 
 func (deterministic Deterministic) Metadata() Metadata {
-	model := "staged-facts-v1"
+	model := "staged-facts-v5"
 	name := "deterministic"
 	if deterministic.Baseline {
 		model = "metadata-template"
@@ -35,7 +35,14 @@ func (deterministic Deterministic) Generate(ctx context.Context, request Request
 		result.Candidates = append(result.Candidates, Candidate{Type: typeName, Scope: scope, Subject: subject, EvidenceIDs: []string{"metadata:staged"}})
 	}
 	if !deterministic.Baseline {
-		result.Candidates = factualCandidates(request.Evidence, request.StagedPatch, result.Candidates)
+		guard := guardCandidate(ctx, request)
+		var facts []Candidate
+		if len(guard.EvidenceIDs) == 0 {
+			for _, fact := range behaviorFacts(ctx, request) {
+				facts = append(facts, fact.Candidate)
+			}
+		}
+		result.Candidates = factualCandidates(request.Evidence, request.StagedPatch, result.Candidates, guard, facts)
 	}
 	return result, nil
 }

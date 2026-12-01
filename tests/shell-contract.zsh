@@ -39,6 +39,14 @@ done
 zsh_git_good_unload
 [[ $(bindkey -M emacs '^Xg') == "$before_emacs" ]]
 [[ $(bindkey -M viins '^Xg') == "$before_vi" ]]
+# Automatic selection leaves occupied keys alone in every configured keymap.
+ZSH_GIT_GOOD_CYCLE_KEYBINDING=auto
+bindkey -M emacs '^X^G' forward-char
+source "$project/zsh-git-good.plugin.zsh"
+[[ $_ZSH_GIT_GOOD_CYCLE_KEY == '^Xj' ]]
+[[ $(bindkey -M emacs '^X^G') == *' forward-char' ]]
+[[ $(bindkey -M viins '^Xj') == *' zsh-git-good-cycle' ]]
+zsh_git_good_unload
 # Reload and disabled cycling must also unload cleanly.
 ZSH_GIT_GOOD_CYCLE_KEYBINDING=none
 source "$project/zsh-git-good.plugin.zsh"

@@ -37,7 +37,7 @@ func TestFactualProviderUsesStagedChangesAndPreservesBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	factGit(t, root, "add", ".")
-	factGit(t, root, "commit", "-qm", "baseline")
+	factGit(t, root, "commit", "-qm", "build(package.json): configure dependencies")
 	if err := os.WriteFile(manifest, []byte(after), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestFactualProviderUsesStagedChangesAndPreservesBaseline(t *testing.T) {
 	if err := os.WriteFile(manifest, []byte(strings.ReplaceAll(after, "2.0.0", "9.9.9")), 0600); err != nil {
 		t.Fatal(err)
 	}
-	settings := config.Default()
+	settings := factualSettings()
 	record, err := daemon.PrepareForEvaluation(context.Background(), settings, root, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +72,98 @@ func TestFactualProviderUsesStagedChangesAndPreservesBaseline(t *testing.T) {
 	}
 }
 
+func TestFactualProviderFocusesImplementationAndAvoidsCoverageClaims(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("ZSH_GIT_GOOD_DATA_DIR", t.TempDir())
+	root := t.TempDir()
+	factGit(t, root, "init", "-q", "-b", "main")
+	settings := factualSettings()
+	for name, contents := range map[string]string{
+		"README.md":         "# Documentation\n",
+		"engine.go":         "package engine\nfunc Start() {}\nfunc Stop() {}\n",
+		"engine_test.go":    "package engine\nfunc TestStart() {}\n",
+		"package-lock.json": "{\"lockfileVersion\": 3}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	factGit(t, root, "add", ".")
+	record, err := daemon.PrepareForEvaluation(context.Background(), settings, root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(record.Candidates[0].Message, "add engine.go") {
+		t.Fatalf("implementation was lost behind supporting changes or a single symbol: %#v", record.Candidates)
+	}
+	factGit(t, root, "rm", "--cached", "engine.go", "README.md", "package-lock.json")
+	record, err = daemon.PrepareForEvaluation(context.Background(), settings, root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range record.Candidates {
+		if !strings.HasPrefix(value.Message, "test") || strings.Contains(value.Message, "coverage") {
+			t.Fatalf("test-file evidence became a test-outcome claim: %s", value.Message)
+		}
+	}
+	for _, name := range []string{"src/queue.go", "src/worker.go", "docs/setup.md", "docs/usage.md", "docs/design.md"} {
+		file := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("fixture\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		factGit(t, root, "add", name)
+	}
+	record, err = daemon.PrepareForEvaluation(context.Background(), settings, root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(record.Candidates[0].Message, "chore(src):") ||
+		!strings.Contains(record.Candidates[0].Message, "queue.go and worker.go") {
+		t.Fatalf("supporting docs displaced the scope of the implementation: %#v", record.Candidates)
+	}
+}
+
+func TestFactualProviderDescribesOnlyUnambiguousCallChanges(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("ZSH_GIT_GOOD_DATA_DIR", t.TempDir())
+	root := t.TempDir()
+	factGit(t, root, "init", "-q", "-b", "main")
+	factGit(t, root, "config", "user.name", "Test")
+	factGit(t, root, "config", "user.email", "test@example.invalid")
+	file := filepath.Join(root, "queue.go")
+	write := func(contents string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		factGit(t, root, "add", "queue.go")
+	}
+	write("package queue\nfunc Load() {\n    stream := queue.Open(path)\n}\n")
+	factGit(t, root, "commit", "-qm", "chore: set up queue")
+	settings := factualSettings()
+	for _, fixture := range []struct {
+		assignment string
+		wantFact   bool
+	}{
+		{"stream, err := queue.OpenReadOnly(path)", true},
+		{"different := queue.OpenReadOnly(path)", false},
+		{"stream := queue.OpenReadOnly(path)\n    log := logs.New()", false},
+	} {
+		write("package queue\nfunc Load() {\n    " + fixture.assignment + "\n}\n")
+		record, err := daemon.PrepareForEvaluation(context.Background(), settings, root, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := strings.Contains(record.Candidates[0].Message, "replace queue.Open with queue.OpenReadOnly")
+		if found != fixture.wantFact {
+			t.Fatalf("%q: primary is %q", fixture.assignment, record.Candidates[0].Message)
+		}
+	}
+}
+
 func TestFactualProviderAddedDeclarationsAndDeletions(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("ZSH_GIT_GOOD_DATA_DIR", t.TempDir())
@@ -81,7 +173,7 @@ func TestFactualProviderAddedDeclarationsAndDeletions(t *testing.T) {
 		t.Fatal(err)
 	}
 	factGit(t, root, "add", ".")
-	record, err := daemon.PrepareForEvaluation(context.Background(), config.Default(), root, t.TempDir())
+	record, err := daemon.PrepareForEvaluation(context.Background(), factualSettings(), root, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +207,7 @@ func TestFactualProviderNamesRenamesAndDeletions(t *testing.T) {
 			} else {
 				factGit(t, root, "rm", "OldName.go")
 			}
-			record, err := daemon.PrepareForEvaluation(context.Background(), config.Default(), root, t.TempDir())
+			record, err := daemon.PrepareForEvaluation(context.Background(), factualSettings(), root, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,4 +221,10 @@ func TestFactualProviderNamesRenamesAndDeletions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func factualSettings() config.Settings {
+	settings := config.Default()
+	settings.Provider = "deterministic"
+	return settings
 }

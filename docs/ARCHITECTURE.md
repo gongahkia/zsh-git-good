@@ -8,6 +8,11 @@ On `precmd`, the plugin starts `zsh-git-good daemon serve --observe "$PWD"` in t
 
 The cycle widget increments per-shell selection state and invokes autosuggestions' ordinary asynchronous fetch path with `--no-start`; it cannot launch a daemon or generate work. A `precmd` reset makes the first candidate primary after normal stage/unstage commands return to the prompt. Candidate selection is modulo the deterministic candidate count and wraps after the last candidate.
 
+The shell carries the fingerprint with a Git suggestion and strips it before
+rendering. Full and partial acceptance recheck the fingerprint and exact
+suggestion against a bounded cache lookup. History and completion suggestions
+use the standard autosuggestions behavior.
+
 ## Exact fingerprint
 
 For a repository worktree, the engine calculates:

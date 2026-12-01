@@ -243,7 +243,9 @@ func (generator ProviderGenerator) Generate(ctx context.Context, cwd string) ([]
 	if err != nil {
 		return nil, err
 	}
-	response, err := generator.Provider.Generate(ctx, provider.Request{CWD: cwd, Context: compiled.Prompt(), ContextFingerprint: state.ContextFingerprint})
+	response, err := generator.Provider.Generate(ctx, provider.Request{CWD: cwd, Context: compiled.Prompt(),
+		ContextFingerprint: state.ContextFingerprint, Evidence: compiled.Evidence(), LocalPatch: compiled.LocalPatch(),
+		StagedPatch: compiled.StagedPatch(), IndexTree: state.IndexTree, Head: state.Head})
 	if err != nil {
 		return nil, err
 	}
@@ -490,8 +492,9 @@ func ReplayHistory(ctx context.Context, repository string, generator Generator, 
 	if err != nil {
 		return Report{}, err
 	}
-	report := newReport("local-history-v1", Source{Kind: "local_history", Eligible: len(commits), SkippedMerges: skipped}, generator, options)
+	report := newReport("local-history-v2", Source{Kind: "local_history", Eligible: len(commits), SkippedMerges: skipped}, generator, options)
 	identity := strings.Builder{}
+	identity.WriteString("local-history-v2\x00")
 	for _, commit := range commits {
 		identity.WriteString(commit.parent)
 		identity.WriteByte(0)
@@ -943,8 +946,11 @@ func replayRepository(ctx context.Context, source, objects, parent, commit strin
 		return "", err
 	}
 	fail := func(err error) (string, error) { _ = os.RemoveAll(directory); return "", err }
-	environment := []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + objects}
-	if err := git(ctx, directory, environment, "init", "-q", "-b", "main"); err != nil {
+	format, err := gitOutput(ctx, source, nil, "rev-parse", "--show-object-format")
+	if err != nil {
+		return fail(err)
+	}
+	if err := git(ctx, directory, nil, "init", "-q", "-b", "main", "--object-format="+format); err != nil {
 		return fail(err)
 	}
 	alternates := filepath.Join(directory, ".git", "objects", "info", "alternates")
@@ -954,24 +960,22 @@ func replayRepository(ctx context.Context, source, objects, parent, commit strin
 	if err := os.WriteFile(alternates, []byte(objects+"\n"), 0o600); err != nil {
 		return fail(err)
 	}
-	if err := git(ctx, directory, environment, "read-tree", parent+"^{tree}"); err != nil {
+	if err := git(ctx, directory, nil, "update-ref", "refs/heads/main", parent); err != nil {
 		return fail(err)
 	}
-	diff := exec.CommandContext(ctx, "git", "-C", source, "diff", "--binary", "--full-index", "--no-ext-diff", parent, commit)
-	diff.Env = gitEnvironment(environment)
-	pipe, err := diff.StdoutPipe()
+	tree, err := gitOutput(ctx, directory, nil, "rev-parse", commit+"^{tree}")
 	if err != nil {
 		return fail(err)
 	}
-	apply := exec.CommandContext(ctx, "git", "-C", directory, "apply", "--cached", "--whitespace=nowarn")
-	apply.Env, apply.Stdin = gitEnvironment(environment), pipe
-	if err := diff.Start(); err != nil {
+	if err := git(ctx, directory, nil, "read-tree", tree); err != nil {
 		return fail(err)
 	}
-	applyErr := apply.Run()
-	diffErr := diff.Wait()
-	if applyErr != nil || diffErr != nil {
-		return fail(fmt.Errorf("reconstruct staged history: apply=%v diff=%v", applyErr, diffErr))
+	staged, err := gitOutput(ctx, directory, nil, "write-tree")
+	if err != nil {
+		return fail(err)
+	}
+	if staged != tree {
+		return fail(errors.New("replayed index does not match the historical commit tree"))
 	}
 	return directory, nil
 }

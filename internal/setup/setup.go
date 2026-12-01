@@ -40,7 +40,12 @@ func Discover(binary string) Installation {
 	result.Git = err == nil
 	_, err = exec.LookPath("zsh")
 	result.Zsh = err == nil
-	candidates := []string{"/opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh", "/usr/local/share/zsh-autosuggestions/zsh-autosuggestions.zsh", "/usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh"}
+	candidates := []string{
+		"/opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh",
+		"/usr/local/share/zsh-autosuggestions/zsh-autosuggestions.zsh",
+		"/usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh",
+		"/usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh",
+	}
 	if override := os.Getenv("ZSH_AUTOSUGGESTIONS_SOURCE"); override != "" {
 		candidates = []string{override}
 		if !readable(override) {

@@ -16,7 +16,7 @@
 <p align="center">
   <img alt="Go 1.26+" src="https://img.shields.io/badge/go-1.26%2B-00ADD8?style=flat-square">
   <img alt="Zsh 5.0.8+" src="https://img.shields.io/badge/zsh-5.0.8%2B-89e051?style=flat-square">
-  <img alt="Local deterministic default" src="https://img.shields.io/badge/default-local%20deterministic-2e7d32?style=flat-square">
+  <img alt="Local model-first default" src="https://img.shields.io/badge/default-local%20model%20first-2e7d32?style=flat-square">
 </p>
 
 `zsh-git-good` prepares commit-message candidates from your staged Git changes
@@ -33,15 +33,9 @@ git commit -m 'chore(cache): update 2 staged files'
 ```
 
 **Prepare, review, then commit.** Accepting a suggestion fills the shell buffer.
-The plugin never stages files or executes a commit. The default provider is local
-and deterministic; Ollama and OpenAI require explicit configuration. Normal use
-requires no model, API key, account, telemetry, or cross-device sync.
-
-### Expanded provider support
-
-This update supersedes the provider-default and fallback descriptions elsewhere
-in this README. The current default is `auto`, which tries an installed local
-Ollama text model before deterministic fallback.
+You review and execute the commit yourself. The default `auto` provider tries
+an installed local Ollama text model and can prepare a deterministic fallback
+while the model is still working. Ordinary use needs no model, API key, or account.
 
 Explicit providers include `ollama`, `openai`, `anthropic`,
 `openai-compatible`, `codex`, `claude-code`, and `opencode`, including
@@ -83,7 +77,7 @@ sudo dnf install git zsh zsh-autosuggestions golang make python3
 
 The Fedora autosuggestions package normally installs its source at
 `/usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh`. Setup also discovers
-common Homebrew locations or accepts an explicit `--autosuggestions` path.
+the Arch package and common Homebrew locations or accepts an explicit `--autosuggestions` path.
 Ollama, Neovim, and an OpenAI API key are optional.
 
 ### Build and use the setup wizard
@@ -181,7 +175,7 @@ execution in your hands.
 | keep typing independent of inference | preparing candidates in the daemon and performing only a bounded lookup from the strategy |
 | follow repository conventions | validating declarative type/scope, path mapping, line-length, capitalization, and body policies |
 | inspect why a message was proposed or withheld | exposing context metadata, grounding results, provider provenance, and actionable diagnostics |
-| keep normal use local | using deterministic generation by default, with separately configured local/cloud providers |
+| keep normal use local | trying local Ollama with deterministic fallback and requiring explicit cloud configuration |
 | tune or temporarily stop suggestions | offering validated preferences, explicit feedback, disable/enable, and expiring snoozes |
 | recover from installation or configuration mistakes | recording managed changes with backups, conservative repair, and undo |
 
@@ -200,7 +194,7 @@ or install a separate terminal renderer.
    index keeps the real index unchanged.
 3. **Prepare bounded context and candidates.** Background generation compiles
    staged metadata and selected staged content, applies redaction, then invokes
-   the configured provider. The default deterministic provider uses conservative
+   the configured provider. The deterministic fallback uses conservative
    metadata and textual facts. Optional provider output is treated as untrusted.
 4. **Validate before publication.** Grounding checks evidence references and
    unsupported claims; repository policy and optional local style learning rank
@@ -247,11 +241,13 @@ to the prompt. Type `git commit -m `, including the trailing space, and accept
 with your usual autosuggestions binding. Continuing to type a prefix narrows the
 existing candidates.
 
-Ctrl-X followed by g (`^Xg`) cycles prepared candidates in the `emacs` and `viins`
-keymaps by default. It wraps at the end without generating new text or starting
-a daemon. The next prompt resets selection to the primary candidate. Disable
-cycling before loading the plugin with `ZSH_GIT_GOOD_CYCLE_KEYBINDING=none`, or
-set a persistent binding in configuration.
+The plugin rechecks a displayed Git suggestion when you accept it. If another
+shell has changed the staged state, the old message is cleared. By default the
+plugin assigns a free cycle shortcut in the configured keymaps, trying Ctrl-X
+Ctrl-G first. Cycling wraps through prepared candidates. The next prompt resets
+to the primary candidate. Set `zsh.cycle_keybinding` to choose a shortcut or
+`none` to disable it.
+
 
 The parser accepts forms such as `git commit -m ` and
 `command git commit -m `. It rejects shell operators/substitutions, completed
@@ -315,7 +311,7 @@ Stopping the daemon alone is temporary: the next enabled prompt can start it.
 | Plugin is inactive | Load zsh-autosuggestions first and run `doctor --check` in a fresh shell. |
 | Candidates exist but the typed prefix has no match | Inspect `suggest --cwd . --buffer 'git commit -m prefix' --json`; typing does not request a new generation. |
 | Suggestions remain hidden | Check disable/snooze state, index conflicts, unsupported command syntax, and any required-body policy. |
-| Optional provider fails | Inspect `doctor --json`, provider settings, model availability, and the configured fallback; OpenAI requires a grant and has no fallback. |
+| Optional provider fails | Inspect `doctor --json`, provider settings, model availability, and the configured fallback; Remote providers require a separate context grant. |
 
 The typing strategy stays quiet on failure. Administrative commands distinguish
 pending generation, stale state, unmatched prefixes, provider errors, and
@@ -342,7 +338,7 @@ max_bytes = 33554432
 max_age = "168h"
 
 [provider]
-name = "deterministic"
+name = "auto"
 timeout = "8s"
 fallback = "deterministic"
 
@@ -365,7 +361,7 @@ retention = "30m"
 max_events = 256
 
 [zsh]
-cycle_keybinding = "^Xg"
+cycle_keybinding = "auto"
 cycle_keymaps = ["emacs", "viins"]
 ```
 
@@ -398,10 +394,11 @@ cannot guarantee detection of every secret.
 
 | Provider | Requirements and behavior | Validation boundary |
 | --- | --- | --- |
-| `deterministic` | Default; uses staged metadata and conservative textual facts, without a model or network. | Covered by the deterministic regression/evaluation path. |
+| `auto` | Default. Uses an installed loopback Ollama model and deterministic fallback. | Local pipeline and fallback are covered by regression tests. |
+| `deterministic` | Uses staged metadata and conservative textual facts entirely offline. | Covered by the deterministic regression and evaluation path. |
 | `deterministic-baseline` | Frozen metadata-template control for comparisons. | Useful for reproducible evaluation; not a separate interactive frontend. |
 | `ollama` | Explicit model selection and an already available runtime at `http://127.0.0.1:11434`; no automatic model pull. | Documented small-model trials failed their local gate; model usefulness is not established by mock tests. |
-| `openai` | Explicit model, environment credential, and provider-specific context grant; `fallback = "none"`. | Mock contract coverage; live compatibility and quality remain unverified. |
+| `openai` | Explicit model, environment credential, and provider-specific context grant. Fallback is configurable. | Mock contract coverage; live compatibility and quality remain unverified. |
 
 For Ollama, configure an already installed model:
 
@@ -419,7 +416,7 @@ cold_timeout = "30s"
 keep_alive = "5m"
 ```
 
-For OpenAI, select a model available to your account and disable fallback:
+For OpenAI, select a model available to your account. Use `fallback = "none"` to require model output.
 
 ```toml
 [provider]
@@ -672,7 +669,7 @@ require neither model downloads nor cloud generation. See
 ## License and release status
 
 This repository contains an RC1-quality V1 implementation and local release
-preparation tooling. The deterministic provider is the validated default.
+preparation tooling. The deterministic fallback has offline regression and evaluation coverage.
 Documented Ollama trials did not pass their local evaluation gate, and OpenAI
 has mock contract coverage only. Cross-compilation and local checks do not
 establish hosted CI success, public distribution, or live-provider usefulness.

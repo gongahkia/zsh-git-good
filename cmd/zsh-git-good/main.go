@@ -12,10 +12,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/gongahkia/zsh-git-good/internal/activity"
+	"github.com/gongahkia/zsh-git-good/internal/candidate"
 	"github.com/gongahkia/zsh-git-good/internal/cloud"
 	"github.com/gongahkia/zsh-git-good/internal/command"
 	"github.com/gongahkia/zsh-git-good/internal/compose"
@@ -241,8 +243,19 @@ func suggest(arguments []string) error {
 	buffer := flags.String("buffer", "", "current ZLE buffer")
 	cycle := flags.Int("cycle", 0, "candidate index")
 	noStart := flags.Bool("no-start", false, "do not start a daemon")
+	shellToken := flags.Bool("shell-token", false, "append the staged fingerprint for the Zsh renderer")
+	verify := flags.String("verify", "", "revalidate a rendered Zsh suggestion token without starting the daemon")
 	if err := flags.Parse(arguments); err != nil {
 		return err
+	}
+	const tokenSeparator = "\x1f"
+	var rendered, fingerprint string
+	if *verify != "" {
+		var ok bool
+		rendered, fingerprint, ok = strings.Cut(*verify, tokenSeparator)
+		if !ok || len(fingerprint) != 64 || !strings.HasPrefix(rendered, *buffer) {
+			return suggestStatus(*jsonOutput, "malformed")
+		}
 	}
 	if _, supported := command.Parse(*buffer, len(*buffer)); !supported {
 		return suggestStatus(*jsonOutput, "unsupported_command")
@@ -254,21 +267,30 @@ func suggest(arguments []string) error {
 	if err != nil {
 		return suggestStatus(*jsonOutput, "outside_repository")
 	}
-	context, cancel := gitstate.WithTimeout()
+	snapshotContext, cancel := gitstate.WithTimeout()
 	defer cancel()
-	state, err := gitstate.Snapshot(context, cwd)
+	if fingerprint != "" {
+		// Bound the synchronous widget check separately from async lookups.
+		var cancelAcceptance context.CancelFunc
+		snapshotContext, cancelAcceptance = context.WithTimeout(snapshotContext, 500*time.Millisecond)
+		defer cancelAcceptance()
+	}
+	state, err := gitstate.Snapshot(snapshotContext, cwd)
 	if err != nil || state.Availability != gitstate.Ready {
 		if err != nil {
 			return suggestStatus(*jsonOutput, "error")
 		}
 		return suggestStatus(*jsonOutput, string(state.Availability))
 	}
+	if fingerprint != "" && fingerprint != state.Fingerprint {
+		return suggestStatus(*jsonOutput, "stale")
+	}
 	if decision, err := clientControl(state.RepoID); err != nil || decision.Status != "enabled" {
 		return suggestStatus(*jsonOutput, decision.Status)
 	}
 	reply, err := call(ipc.Request{Version: ipc.Version, Operation: "lookup", Fingerprint: state.Fingerprint, Repository: state.RepoID, Worktree: state.WorktreeID}, 20*time.Millisecond)
 	if err != nil {
-		if !*noStart {
+		if !*noStart && fingerprint == "" {
 			_ = ensureDaemon(cwd)
 			return suggestStatus(*jsonOutput, "daemon_starting")
 		}
@@ -285,8 +307,20 @@ func suggest(arguments []string) error {
 		return suggestStatus(*jsonOutput, "body_required")
 	}
 	suggestion, ok := command.Suggestion(*buffer, len(*buffer), record.Candidates, *cycle)
+	if fingerprint != "" {
+		ok = false
+		for _, value := range slices.Concat(record.Candidates, record.EarlierCandidates) {
+			if text, matches := command.Suggestion(*buffer, len(*buffer), []candidate.Candidate{value}, 0); matches && text == rendered {
+				suggestion, ok = text, true
+				break
+			}
+		}
+	}
 	if ok && !*jsonOutput {
 		fmt.Print(suggestion)
+		if *shellToken {
+			fmt.Print(tokenSeparator, state.Fingerprint)
+		}
 	}
 	if !ok {
 		return suggestStatus(*jsonOutput, "constrained_no_match")
@@ -407,6 +441,12 @@ func explain(arguments []string) error {
 		return printJSON(map[string]any{"fingerprint": record.Fingerprint, "provider": record.Provider, "policy": record.Policy, "learning": record.Learning, "candidates": values})
 	}
 	fmt.Printf("policy: %s (%s)\n", record.Policy.Source, record.Policy.Version)
+	if from := record.Provider.Settings["fallback_from"]; from != "" {
+		fmt.Printf("provider: %s (fallback from %s)\n", record.Provider.Name, from)
+	}
+	if reason := record.Provider.Settings["fallback_reason"]; reason != "" {
+		fmt.Println(reason)
+	}
 	for _, value := range values {
 		fmt.Printf("%s\n  %s score=%d learning=%d\n", value.Message, value.Grounding.State, value.Grounding.Score, value.Learning.Score)
 		for _, check := range value.Grounding.Checks {

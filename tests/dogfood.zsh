@@ -57,10 +57,19 @@ run_session() {
     [[ $suggestion == "$primary" ]] || exit 1
     BUFFER=$base
     CURSOR=${#BUFFER}
-    POSTDISPLAY="${primary[${#BUFFER}+1,-1]}"
     KEYMAP=main
+    _zsh_autosuggest_fetch_suggestion "$base"
+    _zsh_autosuggest_suggest "$suggestion"
+    [[ $BUFFER$POSTDISPLAY == "$primary" && -n ${_ZSH_GIT_GOOD_RENDERED:-} ]] || exit 1
     _zsh_autosuggest_accept
     [[ $BUFFER == "$primary" ]] || exit 1
+    # An untagged suggestion from another strategy keeps normal acceptance.
+    BUFFER=$base
+    CURSOR=${#BUFFER}
+    _zsh_autosuggest_suggest "${base}history"
+    [[ -z ${_ZSH_GIT_GOOD_RENDERED:-} ]] || exit 1
+    _zsh_autosuggest_accept
+    [[ $BUFFER == "${base}history" ]] || exit 1
     ZSH_GIT_GOOD_CYCLE=1
     suggestion=""
     _zsh_autosuggest_strategy_git-good "$base"
@@ -100,6 +109,7 @@ zpty -w dogfood-pty "source \"$autosuggestions\""
 zpty -w dogfood-pty 'typeset -ga ZSH_AUTOSUGGEST_STRATEGY=(history)'
 zpty -w dogfood-pty "source \"$prefix/share/zsh-git-good/zsh-git-good.plugin.zsh\""
 zpty -w dogfood-pty "cd \"$repo\""
+zpty -w dogfood-pty "capture_buffer() { print -r -- \"\$BUFFER\" > \"$root/accepted\"; }; zle -N capture_buffer; bindkey -e; bindkey '^Y' capture_buffer"
 zpty -w dogfood-pty 'marker=__PTY_; marker+=READY__; print -r -- "$marker"'
 pty_read_until '__PTY_READY__'
 while zpty -r -t dogfood-pty _; do :; done
@@ -112,6 +122,15 @@ print -r -- updated > "$repo/second.txt"
 command git -C "$repo" add second.txt
 stale=$(command "$prefix/bin/zsh-git-good" suggest --no-start --cwd "$repo" --buffer 'git commit -m ')
 [[ -z $stale ]] || { print -u2 -- 'stale candidate appeared after staging change'; exit 1 }
+zpty -w -n dogfood-pty $'\x06\x19'
+for attempt in {1..100}; do
+  [[ -s "$root/accepted" ]] && break
+  sleep 0.02
+done
+[[ -s "$root/accepted" && $(<"$root/accepted") == 'git commit -m ' ]] || {
+  print -u2 -- 'already displayed stale suggestion was accepted after external staging'
+  exit 1
+}
 command "$prefix/bin/zsh-git-good" observe --cwd "$repo" >/dev/null
 wait_ready
 run_session

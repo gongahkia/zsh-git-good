@@ -88,6 +88,39 @@ func TestReplayHistoryReconstructsParentToCommitIndex(t *testing.T) {
 	evaluationGit(t, repository, "add", "docs/health.md")
 	evaluationGit(t, repository, "commit", "-qm", "docs: explain health endpoint")
 
+	ctx := context.Background()
+	objects, err := objectDirectory(ctx, repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, revision := range []string{"HEAD^", "HEAD"} {
+		commit, err := gitOutput(ctx, repository, nil, "rev-parse", revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent, err := gitOutput(ctx, repository, nil, "rev-parse", revision+"^")
+		if err != nil {
+			t.Fatal(err)
+		}
+		replay, err := replayRepository(ctx, repository, objects, parent, commit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(replay)
+		head, err := gitOutput(ctx, replay, nil, "rev-parse", "HEAD")
+		if err != nil || head != parent {
+			t.Fatalf("replay HEAD = %q, want parent %q (error: %v)", head, parent, err)
+		}
+		want, err := gitOutput(ctx, repository, nil, "diff", "--name-status", "-z", parent, commit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := gitOutput(ctx, replay, nil, "diff", "--cached", "--name-status", "-z")
+		if err != nil || got != want {
+			t.Fatalf("replay staged delta = %q, want %q (error: %v)", got, want, err)
+		}
+	}
+
 	generator, err := NewDeterministicDaemonGenerator()
 	if err != nil {
 		t.Fatal(err)

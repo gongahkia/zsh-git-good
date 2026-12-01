@@ -33,6 +33,7 @@ type Check struct {
 type Result struct {
 	State             State    `json:"state"`
 	Score             int      `json:"score"`
+	EvidencePriority  int      `json:"evidence_priority,omitempty"`
 	EvidenceIDs       []string `json:"evidence_ids"`
 	Checks            []Check  `json:"checks"`
 	UnsupportedClaims []string `json:"unsupported_claims,omitempty"`
@@ -47,12 +48,6 @@ var (
 	effectClaimPattern   = regexp.MustCompile(`\b(prevent|avoid|eliminate|ensure|guarantee|improve|support|enable|disable|strengthen|harden|secure)\b`)
 	unstagedClaimPattern = regexp.MustCompile(`\b(?:unstaged|working[- ]tree)\b`)
 )
-
-var conventionalTypes = map[string]bool{
-	"build": true, "chore": true, "ci": true, "docs": true, "feat": true,
-	"fix": true, "perf": true, "refactor": true, "revert": true, "style": true,
-	"test": true,
-}
 
 // Evaluate applies deterministic structural checks first and reports heuristic
 // signals separately. It does not claim semantic proof of a behavioral change.
@@ -92,7 +87,7 @@ func Evaluate(candidates []provider.Candidate, compiled repoctx.Compiled, policy
 }
 
 func evaluate(value provider.Candidate, evidence map[string]repoctx.Evidence, components, scopes map[string]bool, hasTestPath bool, issues, recentTypes map[string]bool, inferredScopes []string, policy config.RepositoryPolicy) Result {
-	result := Result{EvidenceIDs: append([]string(nil), value.EvidenceIDs...)}
+	result := Result{EvidenceIDs: append([]string(nil), value.EvidenceIDs...), EvidencePriority: value.EvidencePriority}
 	validEvidence := 0
 	for _, id := range value.EvidenceIDs {
 		_, found := evidence[id]
@@ -103,7 +98,7 @@ func evaluate(value provider.Candidate, evidence map[string]repoctx.Evidence, co
 			result.UnsupportedClaims = append(result.UnsupportedClaims, "unknown evidence reference")
 		}
 	}
-	typeValid := conventionalTypes[value.Type] && policy.AllowsType(value.Type)
+	typeValid := provider.IsConventionalType(value.Type) && policy.AllowsType(value.Type)
 	result.Checks = append(result.Checks, Check{Name: "commit_type", Deterministic: true, Passed: typeValid, Detail: "built-in security floor plus repository type policy"})
 	if !typeValid {
 		result.UnsupportedClaims = append(result.UnsupportedClaims, "unsupported commit type")
@@ -202,6 +197,9 @@ func Rank(results []Result, policy string) []int {
 	sort.SliceStable(indexes, func(left, right int) bool {
 		first, second := results[indexes[left]], results[indexes[right]]
 		if stateScore(first.State) == stateScore(second.State) {
+			if first.EvidencePriority != second.EvidencePriority {
+				return first.EvidencePriority > second.EvidencePriority
+			}
 			if first.Score == second.Score {
 				return indexes[left] < indexes[right]
 			}

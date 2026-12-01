@@ -100,7 +100,7 @@ func (wizard wizard) preferences(settings config.Settings, values preferenceFlag
 		{"Maximum complete subject line, 16..160 bytes", "commit.line_length", strconv.Itoa(settings.MessageLineLength), nil},
 		{"Subject capitalization", "commit.capitalization", settings.MessageCaps, []string{"lower", "sentence"}},
 		{"Scopes: auto or none", "commit.scope_mode", settings.ScopeMode, []string{"auto", "none"}},
-		{"Cycle key binding (Zsh notation, or none)", "zsh.cycle_keybinding", settings.CycleKeybinding, nil},
+		{"Cycle key binding (auto for a free shortcut, Zsh notation, or none)", "zsh.cycle_keybinding", settings.CycleKeybinding, nil},
 		{"Use local commit-style learning", "learning.enabled", strconv.FormatBool(settings.LearningEnabled), []string{"true", "false"}},
 	}
 	if provider == "ollama" {

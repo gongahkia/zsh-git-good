@@ -45,6 +45,7 @@ type Settings struct {
 	ProviderExecutable  string        `config:"provider.executable"`
 	OllamaContextTokens int           `config:"ollama.context_tokens"`
 	OllamaOutputTokens  int           `config:"ollama.output_tokens"`
+	OllamaThreads       int           `config:"ollama.threads"`
 	OllamaKeepAlive     time.Duration `config:"ollama.keep_alive"`
 	OllamaColdTimeout   time.Duration `config:"ollama.cold_timeout"`
 	ProviderFallback    string        `config:"provider.fallback"`
@@ -86,7 +87,7 @@ func Default() Settings {
 		GroundingPolicy:     "conservative",
 		ActivityRetention:   30 * time.Minute,
 		ActivityMaxEvents:   256,
-		CycleKeybinding:     "^Xg",
+		CycleKeybinding:     "auto",
 		CycleKeymaps:        []string{"emacs", "viins"},
 		MessageConvention:   "conventional",
 		MessageTypes:        []string{},
@@ -216,17 +217,20 @@ func Parse(content []byte, path string) (settings Settings, resultErr error) {
 			return Settings{}, fmt.Errorf("invalid config %s: provider.timeout must be 1s..1m", path)
 		}
 	}
-	for key, target := range map[string]*int{"ollama.context_tokens": &settings.OllamaContextTokens, "ollama.output_tokens": &settings.OllamaOutputTokens} {
+	for key, budget := range map[string]struct {
+		target   *int
+		min, max int
+	}{
+		"ollama.context_tokens": {&settings.OllamaContextTokens, 1024, 32768},
+		"ollama.output_tokens":  {&settings.OllamaOutputTokens, 64, 2048},
+		"ollama.threads":        {&settings.OllamaThreads, 0, 64},
+	} {
 		if value, ok := values[key]; ok {
 			parsed, parseErr := strconv.Atoi(value)
-			minimum, maximum := 1024, 32768
-			if key == "ollama.output_tokens" {
-				minimum, maximum = 64, 2048
+			if parseErr != nil || parsed < budget.min || parsed > budget.max {
+				return Settings{}, fmt.Errorf("%s must be %d..%d", key, budget.min, budget.max)
 			}
-			if parseErr != nil || parsed < minimum || parsed > maximum {
-				return Settings{}, fmt.Errorf("%s must be %d..%d", key, minimum, maximum)
-			}
-			*target = parsed
+			*budget.target = parsed
 		}
 	}
 	for key, target := range map[string]*time.Duration{"ollama.keep_alive": &settings.OllamaKeepAlive, "ollama.cold_timeout": &settings.OllamaColdTimeout} {

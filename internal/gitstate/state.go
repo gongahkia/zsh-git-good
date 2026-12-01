@@ -21,10 +21,10 @@ const (
 	// ContextVersion changes whenever the deterministic context representation
 	// changes. Snapshot includes it without asking the ZLE lookup path to build
 	// repository context.
-	ContextVersion   = "v2"
+	ContextVersion   = "v3"
 	GroundingVersion = "v1"
 	PolicyVersion    = "v2-preferences"
-	GeneratorVersion = "v2-facts-provider-" + config.ProviderPromptVersion + "-context-" + ContextVersion + "-grounding-" + GroundingVersion + "-policy-" + PolicyVersion
+	GeneratorVersion = "v7-change-evidence-provider-" + config.ProviderPromptVersion + "-context-" + ContextVersion + "-grounding-" + GroundingVersion + "-policy-" + PolicyVersion
 )
 
 const maxIndexBytes = 64 * 1024 * 1024

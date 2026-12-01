@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type Record struct {
 	Worktree           string                  `json:"worktree_id"`
 	ContextFingerprint string                  `json:"context_fingerprint"`
 	Candidates         []candidate.Candidate   `json:"candidates"`
+	EarlierCandidates  []candidate.Candidate   `json:"earlier_candidates,omitempty"`
 	CreatedAt          time.Time               `json:"created_at"`
 	Provider           provider.Metadata       `json:"provider"`
 	Policy             config.RepositoryPolicy `json:"policy"`
@@ -54,14 +56,15 @@ type CloudProvenance struct {
 }
 
 type Status struct {
-	Build       Build       `json:"build"`
-	Socket      string      `json:"socket"`
-	Ready       int         `json:"ready"`
-	Pending     int         `json:"pending"`
-	Active      int         `json:"active_repositories"`
-	IdleAfter   string      `json:"idle_after"`
-	LastObserve string      `json:"last_observe,omitempty"`
-	Cache       CacheStatus `json:"cache"`
+	Build       Build            `json:"build"`
+	Socket      string           `json:"socket"`
+	Ready       int              `json:"ready"`
+	Pending     int              `json:"pending"`
+	Active      int              `json:"active_repositories"`
+	IdleAfter   string           `json:"idle_after"`
+	LastObserve string           `json:"last_observe,omitempty"`
+	Cache       CacheStatus      `json:"cache"`
+	Generation  GenerationStatus `json:"generation"`
 }
 
 // CacheStatus reports bounded candidate storage without exposing candidate text.
@@ -95,6 +98,7 @@ type Server struct {
 	lastUse          time.Time
 	lastObserve      string
 	cacheStatus      CacheStatus
+	generationStatus GenerationStatus
 	provider         provider.Provider
 	fallback         provider.Provider
 	providerVersion  string
@@ -503,69 +507,141 @@ func (server *Server) generate(ctx context.Context, expected gitstate.State, cwd
 		failure = "load repository policy: " + policyErr.Error()
 		return
 	}
-	generated, cloudProvenance, err := server.generateCandidates(ctx, cwd, expected, compiled)
-	if err != nil {
-		failure = "generate provider response: " + err.Error()
-		return
-	}
+	var preview Record
+	result := server.generateWithPreview(ctx, expected, cwd, compiled, func(fallback provider.Response) {
+		record, err := server.prepareRecord(ctx, expected, cwd, compiled, repositoryPolicy, activityProvenance, fallback, nil)
+		if err == nil && server.publish(ctx, expected, cwd, record) == nil {
+			preview = record
+			failure = ""
+		}
+	})
 	if ctx.Err() != nil {
 		return
 	}
-	policy := server.policy()
-	candidates, reports, rankErr := rankCandidates(generated, compiled, policy, repositoryPolicy)
-	if rankErr != nil {
-		failure = "rank candidates: " + rankErr.Error()
+	if result.err != nil {
+		if len(preview.Candidates) == 0 {
+			failure = "generate provider response: " + result.err.Error()
+		}
 		return
 	}
-	if len(candidates) == 0 && (policy == "conservative" || policy == "hintable") {
-		if fallback, fallbackErr := server.generateFallback(ctx, cwd, compiled, generated.Metadata.Name); fallbackErr == nil {
-			generated = fallback
-			cloudProvenance = nil
-			candidates, reports, rankErr = rankCandidates(generated, compiled, policy, repositoryPolicy)
+	if len(preview.Candidates) > 0 && result.response.Metadata.Settings["fallback_from"] != "" {
+		return
+	}
+	record, err := server.prepareRecord(ctx, expected, cwd, compiled, repositoryPolicy, activityProvenance, result.response, result.cloud)
+	if err == nil && len(preview.Candidates) > 0 {
+		if record.Provider.Settings["fallback_from"] != "" {
+			return
+		}
+		// A shell may already be displaying one of these local candidates.
+		// Keep them valid for acceptance while the exact state still matches.
+		if record.Provider.Name == "ollama" {
+			record.EarlierCandidates = preview.Candidates
 		}
 	}
-	if rankErr != nil {
-		failure = "rank candidates: " + rankErr.Error()
+	if err == nil {
+		err = server.publish(ctx, expected, cwd, record)
+	}
+	if err != nil {
+		if len(preview.Candidates) == 0 {
+			failure = err.Error()
+		}
 		return
 	}
+	failure = ""
+}
+
+type generationResult struct {
+	response provider.Response
+	cloud    *CloudProvenance
+	err      error
+}
+
+const localPreviewDelay = 200 * time.Millisecond
+
+func (server *Server) generateWithPreview(ctx context.Context, expected gitstate.State, cwd string, compiled repoctx.Compiled, publishPreview func(provider.Response)) generationResult {
+	server.providerMu.RLock()
+	name, fallback := server.provider.Metadata().Name, server.fallback
+	server.providerMu.RUnlock()
+	if fallback == nil || (name != "auto" && name != "ollama") {
+		response, provenance, err := server.generateCandidates(ctx, cwd, expected, compiled)
+		return generationResult{response: response, cloud: provenance, err: err}
+	}
+
+	completed := make(chan generationResult, 1)
+	go func() {
+		response, provenance, err := server.generateCandidates(ctx, cwd, expected, compiled)
+		completed <- generationResult{response: response, cloud: provenance, err: err}
+	}()
+	timer := time.NewTimer(localPreviewDelay)
+	defer timer.Stop()
+	select {
+	case result := <-completed:
+		return result
+	case <-timer.C:
+		if response, err := server.generateFallback(ctx, cwd, expected, compiled, name); err == nil && ctx.Err() == nil {
+			response.Metadata.Settings["fallback_reason"] = "local model exceeded the initial wait"
+			publishPreview(response)
+		}
+	case <-ctx.Done():
+	}
+	return <-completed
+}
+
+func (server *Server) prepareRecord(ctx context.Context, expected gitstate.State, cwd string, compiled repoctx.Compiled, repositoryPolicy config.RepositoryPolicy, activityProvenance activity.Provenance, generated provider.Response, cloudProvenance *CloudProvenance) (Record, error) {
+	policy := server.policy()
+	candidates, reports, err := rankCandidates(generated, compiled, policy, repositoryPolicy)
+	if err != nil {
+		return Record{}, fmt.Errorf("rank candidates: %w", err)
+	}
+	if len(candidates) == 0 && generated.Metadata.Name == "ollama" {
+		server.noteGenerationFailure("grounding")
+	}
+	if len(candidates) == 0 && (policy == "conservative" || policy == "hintable") {
+		if fallback, fallbackErr := server.generateFallback(ctx, cwd, expected, compiled, generated.Metadata.Name); fallbackErr == nil {
+			fallback.Metadata.Settings["fallback_reason"] = "model candidates were withheld by grounding or policy"
+			generated, cloudProvenance = fallback, nil
+			candidates, reports, err = rankCandidates(generated, compiled, policy, repositoryPolicy)
+			if err != nil {
+				return Record{}, fmt.Errorf("rank candidates: %w", err)
+			}
+		}
+	}
 	if len(candidates) == 0 {
-		failure = "no eligible candidate after grounding"
-		return
+		return Record{}, errors.New("no eligible candidate after grounding")
 	}
 	candidates, reports, learningExplanation := server.applyLearning(ctx, cwd, expected, candidates, reports)
 	preferences := server.preferencesSnapshot()
 	if len(candidates) > preferences.CandidateCount && preferences.CandidateCount > 0 {
 		candidates, reports = candidates[:preferences.CandidateCount], reports[:preferences.CandidateCount]
 	}
+	return Record{Fingerprint: expected.Fingerprint, Repository: expected.RepoID, Worktree: expected.WorktreeID, ContextFingerprint: expected.ContextFingerprint, Candidates: candidates, CreatedAt: time.Now().UTC(), Provider: generated.Metadata, Policy: repositoryPolicy, Grounding: reports, Activity: activityProvenance, Learning: learningExplanation, Cloud: cloudProvenance}, nil
+}
+
+func (server *Server) publish(ctx context.Context, expected gitstate.State, cwd string, record Record) error {
 	checkContext, cancel := context.WithTimeout(ctx, 2*time.Second)
 	current, checkErr := gitstate.Snapshot(checkContext, cwd)
 	cancel()
 	if checkErr != nil || current.Availability != gitstate.Ready || current.Fingerprint != expected.Fingerprint {
-		failure = "staged state changed before publication"
-		return
+		return errors.New("staged state changed before publication")
 	}
 	if ctx.Err() != nil {
-		return
+		return ctx.Err()
 	}
 	if decision := server.controlReply(expected.RepoID); decision != nil {
-		failure = decision.Status
-		return
+		return errors.New(decision.Status)
 	}
-	record := Record{Fingerprint: expected.Fingerprint, Repository: expected.RepoID, Worktree: expected.WorktreeID, ContextFingerprint: expected.ContextFingerprint, Candidates: candidates, CreatedAt: time.Now().UTC(), Provider: generated.Metadata, Policy: repositoryPolicy, Grounding: reports, Activity: activityProvenance, Learning: learningExplanation, Cloud: cloudProvenance}
 	if err := server.store(record); err != nil {
-		failure = "store candidate record: " + err.Error()
-		return
+		return fmt.Errorf("store candidate record: %w", err)
 	}
 	finalContext, finalCancel := context.WithTimeout(ctx, 2*time.Second)
 	final, finalErr := gitstate.Snapshot(finalContext, cwd)
 	finalCancel()
 	if finalErr != nil || final.Availability != gitstate.Ready || final.Fingerprint != expected.Fingerprint {
 		server.discardRecord(record.Fingerprint, true)
-		failure = "staged state changed before publication"
-		return
+		return errors.New("staged state changed before publication")
 	}
 	server.remember(record.Fingerprint)
-	failure = ""
+	return nil
 }
 
 func rankCandidates(response provider.Response, compiled repoctx.Compiled, policy string, repositoryPolicy config.RepositoryPolicy) ([]candidate.Candidate, []grounding.Result, error) {
@@ -622,6 +698,16 @@ func (server *Server) applyLearning(ctx context.Context, cwd string, state gitst
 		messages[index] = value.Message
 	}
 	order, explanation := learning.Reorder(messages, profile, historical)
+	if slices.ContainsFunc(reports, func(report grounding.Result) bool { return report.EvidencePriority != 0 }) {
+		// Preserve grounding and local evidence priority while learning sorts ties.
+		sort.SliceStable(order, func(left, right int) bool {
+			a, b := order[left], order[right]
+			if reports[a].State == reports[b].State && reports[a].EvidencePriority == reports[b].EvidencePriority {
+				return false
+			}
+			return a < b
+		})
+	}
 	orderedCandidates := make([]candidate.Candidate, 0, len(order))
 	orderedReports := make([]grounding.Result, 0, len(order))
 	orderedAdjustments := make([]learning.Adjustment, 0, len(order))
@@ -670,7 +756,7 @@ func (server *Server) generateCandidates(ctx context.Context, cwd string, expect
 	server.providerMu.RLock()
 	selected, fallback := server.provider, server.fallback
 	server.providerMu.RUnlock()
-	request := provider.Request{CWD: cwd, Context: compiled.Prompt(), ContextFingerprint: compiled.ContextFingerprint, Evidence: compiled.Evidence(), StagedPatch: compiled.StagedPatch()}
+	request := provider.Request{CWD: cwd, Context: compiled.Prompt(), ContextFingerprint: compiled.ContextFingerprint, Evidence: compiled.Evidence(), StagedPatch: compiled.StagedPatch(), LocalPatch: compiled.LocalPatch(), IndexTree: expected.IndexTree, Head: expected.Head}
 	var response provider.Response
 	var provenance *CloudProvenance
 	var err error
@@ -679,12 +765,17 @@ func (server *Server) generateCandidates(ctx context.Context, cwd string, expect
 	} else {
 		response, err = selected.Generate(ctx, request)
 	}
+	var failure *provider.GenerationError
+	if errors.As(err, &failure) {
+		server.noteGenerationFailure(failure.Kind)
+	}
 	if err == nil || fallback == nil || ctx.Err() != nil {
 		return response, provenance, err
 	}
 	response, err = fallback.Generate(ctx, request)
 	if err == nil {
 		noteFallback(&response, selected.Metadata().Name)
+		response.Metadata.Settings["fallback_reason"] = "model generation did not return a usable response"
 	}
 	return response, nil, err
 }
@@ -715,14 +806,14 @@ func (server *Server) generateCloud(ctx context.Context, cwd string, expected gi
 	return response, provenance, err
 }
 
-func (server *Server) generateFallback(ctx context.Context, cwd string, compiled repoctx.Compiled, selectedName string) (provider.Response, error) {
+func (server *Server) generateFallback(ctx context.Context, cwd string, state gitstate.State, compiled repoctx.Compiled, selectedName string) (provider.Response, error) {
 	server.providerMu.RLock()
 	fallback := server.fallback
 	server.providerMu.RUnlock()
 	if fallback == nil || fallback.Metadata().Name == selectedName {
 		return provider.Response{}, fmt.Errorf("no distinct deterministic fallback is configured")
 	}
-	response, err := fallback.Generate(ctx, provider.Request{CWD: cwd, Context: compiled.Prompt(), ContextFingerprint: compiled.ContextFingerprint, Evidence: compiled.Evidence(), StagedPatch: compiled.StagedPatch()})
+	response, err := fallback.Generate(ctx, provider.Request{CWD: cwd, Context: compiled.Prompt(), ContextFingerprint: compiled.ContextFingerprint, Evidence: compiled.Evidence(), StagedPatch: compiled.StagedPatch(), IndexTree: state.IndexTree, Head: state.Head})
 	if err == nil {
 		noteFallback(&response, selectedName)
 	}
@@ -1183,7 +1274,7 @@ func (server *Server) status() ipc.Reply {
 	cacheStatus := server.cacheStatus
 	server.cacheMu.Unlock()
 	server.mu.Lock()
-	status := Status{Build: server.build, Socket: server.socket, Ready: len(server.cache), Pending: len(server.jobs), Active: len(server.active), IdleAfter: server.settings.IdleTimeout.String(), LastObserve: server.lastObserve, Cache: cacheStatus}
+	status := Status{Build: server.build, Socket: server.socket, Ready: len(server.cache), Pending: len(server.jobs), Active: len(server.active), IdleAfter: server.settings.IdleTimeout.String(), LastObserve: server.lastObserve, Cache: cacheStatus, Generation: server.generationStatus}
 	server.mu.Unlock()
 	payload, _ := json.Marshal(status)
 	return ipc.Reply{Version: ipc.Version, Status: "ready", Payload: payload}
@@ -1450,6 +1541,15 @@ func validRecord(record Record, fingerprint string) bool {
 	}
 	if record.Cloud == nil && provider.IsCloud(record.Provider.Name) {
 		return false
+	}
+	if len(record.EarlierCandidates) > candidate.MaxCandidates ||
+		(len(record.EarlierCandidates) > 0 && record.Provider.Name != "ollama") {
+		return false
+	}
+	for index, value := range record.EarlierCandidates {
+		if value.Rank != index || !candidate.Valid(value) {
+			return false
+		}
 	}
 	for index, value := range record.Candidates {
 		if value.Rank != index || !candidate.Valid(value) {

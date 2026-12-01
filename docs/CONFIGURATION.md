@@ -30,6 +30,7 @@ reasoning_effort = "lowest"       # lowest, none, minimal, low; model-specific s
 [ollama]
 context_tokens = 4096            # 1024 through 32768
 output_tokens = 256              # 64 through 2048
+threads = 0                      # 0 uses Ollama's default, 1 through 64 sets a CPU thread count
 cold_timeout = "30s"             # 1s through 2m; caller deadlines still apply
 keep_alive = "5m"                # 0s through 30m
 
@@ -41,7 +42,7 @@ retention = "30m"                 # 1m through 24h; does not grant collection
 max_events = 256                   # 1 through 4096 per repository/worktree
 
 [zsh]
-cycle_keybinding = "^Xg"
+cycle_keybinding = "auto"
 cycle_keymaps = ["emacs", "viins"]
 
 [diagnostics]
@@ -86,7 +87,7 @@ model mode uses a private temporary daemon configuration with fallback disabled
 so a deterministic result cannot be reported as model output. See the frozen
 protocol and approval boundary in [EXECPLAN-LIVE-MODEL.md](EXECPLAN-LIVE-MODEL.md).
 
-Cycling binds both `emacs` and `viins` by default. Set
+Cycling defaults to `auto`, which checks for a free shortcut in both `emacs` and `viins`. It tries Ctrl-X Ctrl-G first. Set
 `[zsh] cycle_keymaps = ["viins"]` (or include `vicmd`) to choose keymaps;
 `ZSH_GIT_GOOD_CYCLE_KEYMAPS=(viins)` before sourcing overrides the setting.
 Unloading restores each original binding. Re-sourcing is idempotent.

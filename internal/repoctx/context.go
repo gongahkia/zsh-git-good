@@ -94,13 +94,17 @@ type Compiled struct {
 	TotalBytes         int      `json:"total_bytes"`
 	Sources            []Source `json:"sources"`
 
-	prompt   string
-	evidence []Evidence
-	issues   []string
-	types    []string
+	prompt     string
+	localPatch string
+	evidence   []Evidence
+	issues     []string
+	types      []string
 }
 
 func (compiled Compiled) Prompt() string { return compiled.prompt }
+
+// LocalPatch supplies redacted staged data for selecting complete Ollama hunks.
+func (compiled Compiled) LocalPatch() string { return compiled.localPatch }
 
 // StagedPatch returns only the bounded, redacted patch compiled in the daemon.
 func (compiled Compiled) StagedPatch() string {
@@ -235,7 +239,16 @@ func CompileWithActivity(ctx context.Context, cwd string, state gitstate.State, 
 	compiler.add("changed_paths", budget.ChangedPaths, pathText, "exact staged paths and statuses in stable order", pathsTruncated)
 
 	selected := rankedPaths(paths, maxPatchPaths)
-	patch, patchTruncated, patchErr := stagedPatch(ctx, cwd, selected, budget.StagedPatch)
+	patchLimit := budget.StagedPatch
+	local := provider == "ollama" || provider == "auto"
+	if local {
+		patchLimit = 64 * 1024
+	}
+	patch, patchTruncated, patchErr := stagedPatch(ctx, cwd, selected, patchLimit)
+	var localPatch string
+	if local && patchErr == nil && !patchTruncated {
+		localPatch, _ = redact(patch)
+	}
 	if patchErr != nil {
 		compiler.exclude("staged_patch", budget.StagedPatch, "staged patch unavailable")
 	} else if len(selected) == 0 {
@@ -299,6 +312,7 @@ func CompileWithActivity(ctx context.Context, cwd string, state gitstate.State, 
 		Budget:             budget,
 		TotalBytes:         compiler.total,
 		Sources:            compiler.sources,
+		localPatch:         localPatch,
 		evidence:           pathEvidence(paths),
 	}
 	if issue != "" {
@@ -448,7 +462,7 @@ func formatPaths(paths []changedPath) string {
 func rankedPaths(paths []changedPath, limit int) []changedPath {
 	selected := make([]changedPath, 0, len(paths))
 	for _, value := range paths {
-		if pathClass(value.Path) != "text" {
+		if PathClass(value.Path) != "text" {
 			continue
 		}
 		selected = append(selected, value)
@@ -481,7 +495,8 @@ func relevance(value string) int {
 	return 40
 }
 
-func pathClass(value string) string {
+// PathClass identifies generated, lock, and binary paths for staged evidence.
+func PathClass(value string) string {
 	lower := strings.ToLower(strings.TrimPrefix(value, "./"))
 	base := filepath.Base(lower)
 	for _, part := range strings.Split(filepath.ToSlash(lower), "/") {
@@ -576,6 +591,28 @@ func pathSubjects(ctx context.Context, cwd string, paths []changedPath) ([]byte,
 
 func stagedBlob(ctx context.Context, cwd, path string, limit int) ([]byte, bool, error) {
 	return gitOutput(ctx, cwd, limit, "show", "--no-textconv", "--format=", ":"+path)
+}
+
+// StagedText reads a small complete text blob from the immutable staged tree.
+// Its caller already has a changed-path record for the requested file.
+func StagedText(ctx context.Context, cwd, tree, path string) string {
+	if len(tree) != 40 && len(tree) != 64 {
+		return ""
+	}
+	for _, character := range tree {
+		if !strings.ContainsRune("0123456789abcdef", character) {
+			return ""
+		}
+	}
+	blob, truncated, err := gitOutput(ctx, cwd, 16*1024, "show", "--no-textconv", "--format=", tree+":"+path)
+	if err != nil || truncated || bytes.IndexByte(blob, 0) >= 0 {
+		return ""
+	}
+	text, redactions := redact(string(blob))
+	if redactions != 0 {
+		return ""
+	}
+	return text
 }
 
 func gitOutput(ctx context.Context, cwd string, limit int, args ...string) ([]byte, bool, error) {

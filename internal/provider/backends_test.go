@@ -44,7 +44,7 @@ func TestAutoSelectsSmallestInstalledLocalModelWithoutPulling(t *testing.T) {
 			if json.NewDecoder(r.Body).Decode(&body) != nil || body["model"] != "small" || body["think"] != false {
 				t.Errorf("incorrect local request: %+v", body)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"done": true, "response": fixtureCandidates})
+			_ = json.NewEncoder(w).Encode(map[string]any{"done": true, "response": `{"type":"chore","subject":"update staged files","change":0}`})
 		default:
 			t.Errorf("unexpected local operation: %s", r.URL.Path)
 			w.WriteHeader(500)
@@ -52,7 +52,7 @@ func TestAutoSelectsSmallestInstalledLocalModelWithoutPulling(t *testing.T) {
 	}))
 	defer server.Close()
 	backend := Auto{settings: config.Default(), baseURL: server.URL}
-	response, err := backend.Generate(context.Background(), Request{Context: "local staged input"})
+	response, err := backend.Generate(context.Background(), Request{CWD: providerRepository(t)})
 	if err != nil || response.Metadata.Name != "ollama" || response.Metadata.Model != "small" || generations.Load() != 1 {
 		t.Fatalf("response=%+v err=%v calls=%d", response, err, generations.Load())
 	}

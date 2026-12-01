@@ -21,7 +21,7 @@ func TestDiagnosticsDistinguishUnpreparedFailedAndPolicyStates(t *testing.T) {
 		}
 	}
 	check("not_prepared")
-	server.failures[state.Fingerprint] = "generate provider response: Ollama transport_or_timeout"
+	server.failures[state.Fingerprint] = "generate provider response: Ollama timeout"
 	check("generation_failed")
 	server.failures[state.Fingerprint] = "no eligible candidate after grounding"
 	check("withheld_by_policy")

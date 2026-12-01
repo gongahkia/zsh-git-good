@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -178,6 +179,48 @@ func TestExplicitDeterministicFallbackPublishesAfterProviderFailure(t *testing.T
 	server.mu.Unlock()
 	if !found || record.Provider.Name != "deterministic" {
 		t.Fatalf("explicit fallback record = %#v found=%t", record, found)
+	}
+}
+
+func TestSlowLocalModelPublishesFallbackAndKeepsDisplayedCandidateValid(t *testing.T) {
+	server, socket := testServer(t)
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	proceed := make(chan struct{})
+	server.provider, server.fallback = gatedLocalProvider{proceed}, provider.Deterministic{}
+	repository := daemonRepository(t, "preview.txt")
+	state := daemonSnapshot(t, repository)
+	if reply := server.observeWithContext(ctx, repository, false); reply.Status != "pending" {
+		t.Fatalf("observe: %+v", reply)
+	}
+	preview := waitForRecord(t, socket, state)
+	if preview.Provider.Name != "deterministic" || preview.Provider.Settings["fallback_from"] != "ollama" || !server.pending(state.Fingerprint) {
+		t.Fatalf("expected deterministic result while model is still blocked: %+v", preview)
+	}
+	close(proceed)
+	server.jobsDone.Wait()
+	final := waitForRecord(t, socket, state)
+	if final.Provider.Name != "ollama" || !slices.Equal(final.EarlierCandidates, preview.Candidates) {
+		t.Fatalf("model did not retain the already displayed local choices: %+v", final)
+	}
+}
+
+type gatedLocalProvider struct{ proceed <-chan struct{} }
+
+func (gatedLocalProvider) Metadata() provider.Metadata {
+	return provider.Metadata{Name: "ollama", Model: "fixture", Quantization: "unknown", Runtime: "ollama-local", PromptVersion: "v1"}
+}
+
+func (backend gatedLocalProvider) Generate(ctx context.Context, request provider.Request) (provider.Response, error) {
+	select {
+	case <-ctx.Done():
+		return provider.Response{}, ctx.Err()
+	case <-backend.proceed:
+		return provider.Response{
+			Metadata:   backend.Metadata(),
+			Candidates: []provider.Candidate{{Type: "chore", Scope: "repo", Subject: "update preview file", EvidenceIDs: []string{request.Evidence[0].ID}}},
+		}, nil
 	}
 }
 

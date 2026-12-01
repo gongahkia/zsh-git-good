@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const PluginContract = "2"
+const PluginContract = "3"
 
 type boundedBuffer struct {
 	data  bytes.Buffer
@@ -104,9 +104,10 @@ zmodload zsh/parameter
 builtin print -rn -- $'\0ZGG_PROBE\0'
 builtin print -rn -- "${_ZSH_GIT_GOOD_LOADED:-0}"$'\0'"${+functions[_zsh_autosuggest_fetch_suggestion]}"$'\0'"${ZSH_GIT_GOOD_PLUGIN_CONTRACT:-unknown}"$'\0'
 builtin print -rn -- "${functions_source[_zsh_autosuggest_strategy_git-good]:-}"$'\0'"${functions_source[_zsh_autosuggest_fetch_suggestion]:-}"$'\0'
-builtin print -rn -- "${commands[zsh-git-good]:-}"$'\0'"${(j:,:)ZSH_AUTOSUGGEST_STRATEGY}"$'\0'"${+ZSH_AUTOSUGGEST_USE_ASYNC}"$'\0'"${ZSH_GIT_GOOD_CYCLE_KEYBINDING:-}"$'\0'"${(j:,:)ZSH_GIT_GOOD_CYCLE_KEYMAPS}"$'\0'
+zgg_cycle=${_ZSH_GIT_GOOD_CYCLE_KEY:-${ZSH_GIT_GOOD_CYCLE_KEYBINDING:-}}
+builtin print -rn -- "${commands[zsh-git-good]:-}"$'\0'"${(j:,:)ZSH_AUTOSUGGEST_STRATEGY}"$'\0'"${+ZSH_AUTOSUGGEST_USE_ASYNC}"$'\0'"$zgg_cycle"$'\0'"${(j:,:)ZSH_GIT_GOOD_CYCLE_KEYMAPS}"$'\0'
 for zgg_map in emacs viins vicmd; do
-  builtin print -rn -- "$zgg_map"$'\0'"$(bindkey -M "$zgg_map" "${ZSH_GIT_GOOD_CYCLE_KEYBINDING:-^Xg}" 2>/dev/null)"$'\0'"${_ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS[$zgg_map]:-}"$'\0'
+  builtin print -rn -- "$zgg_map"$'\0'"$(bindkey -M "$zgg_map" "$zgg_cycle" 2>/dev/null)"$'\0'"${_ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS[$zgg_map]:-}"$'\0'
 done
 builtin print -rn -- $'ZGG_END\0'`
 	mode := "-ic"

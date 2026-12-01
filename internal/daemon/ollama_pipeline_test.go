@@ -16,7 +16,7 @@ import (
 func TestOllamaPipelineRejectsTruncationThenPublishesGroundedRecovery(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("ZSH_GIT_GOOD_DATA_DIR", t.TempDir())
-	var healthy atomic.Bool
+	var phase atomic.Int32
 	runtime := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/api/show" {
 			_, _ = writer.Write([]byte(`{"details":{"quantization_level":"fixture"}}`))
@@ -27,10 +27,14 @@ func TestOllamaPipelineRejectsTruncationThenPublishesGroundedRecovery(t *testing
 			return
 		}
 		reason := "length"
-		if healthy.Load() {
+		draft := `{"type":"chore","subject":"update cache.txt","change":0}`
+		if phase.Load() > 0 {
 			reason = "stop"
 		}
-		_ = json.NewEncoder(writer).Encode(map[string]any{"done": true, "done_reason": reason, "load_duration": 10, "prompt_eval_count": 20, "eval_count": 30, "response": `{"candidates":[{"type":"chore","scope":"cache.txt","subject":"update cache.txt","evidence_ids":["change:0"]}]}`})
+		if phase.Load() == 1 {
+			draft = `{"type":"fix","subject":"repair connections","change":0}`
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"done": true, "done_reason": reason, "load_duration": 10, "prompt_eval_count": 20, "eval_count": 30, "response": draft})
 	}))
 	defer runtime.Close()
 	backend, err := provider.NewOllama(runtime.URL, "fixture-model", time.Second)
@@ -59,11 +63,27 @@ func TestOllamaPipelineRejectsTruncationThenPublishesGroundedRecovery(t *testing
 	if diagnostic.Status != "generation_failed" || !strings.Contains(diagnostic.Reason, "output_truncated") {
 		t.Fatalf("diagnostic=%#v", diagnostic)
 	}
+	var status Status
+	if err := json.Unmarshal(server.status().Payload, &status); err != nil || status.Generation.InvalidResponses != 1 || status.Generation.Timeouts != 0 {
+		t.Fatalf("generation counters=%#v err=%v", status.Generation, err)
+	}
 	lookup := server.lookup(ipc.Request{Version: ipc.Version, Operation: "lookup", Fingerprint: state.Fingerprint, Repository: state.RepoID, Worktree: state.WorktreeID})
 	if lookup.Status == "ready" {
 		t.Fatal("truncated output reached prepared cache")
 	}
-	healthy.Store(true)
+	phase.Store(1)
+	server.observe(repository)
+	deadline = time.Now().Add(5 * time.Second)
+	for !strings.Contains(server.failure(state.Fingerprint), "grounding") {
+		if time.Now().After(deadline) {
+			t.Fatal("grounding rejection did not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := json.Unmarshal(server.status().Payload, &status); err != nil || status.Generation.InvalidResponses != 1 || status.Generation.GroundingFailures != 1 || status.Generation.Timeouts != 0 {
+		t.Fatalf("generation counters=%#v err=%v", status.Generation, err)
+	}
+	phase.Store(2)
 	if reply := server.observe(repository); reply.Status != "pending" {
 		t.Fatalf("recovery=%#v", reply)
 	}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,6 +128,23 @@ func TestOllamaBudgetValidation(t *testing.T) {
 		if (err == nil) != valid {
 			t.Fatalf("%s: %v", value, err)
 		}
+	}
+}
+
+func TestOllamaThreadsAreAnOptionalUserSetting(t *testing.T) {
+	for _, value := range []string{"0", "4", "64"} {
+		settings, err := Parse([]byte("[ollama]\nthreads = "+value+"\n"), "config.toml")
+		if err != nil || fmt.Sprint(settings.OllamaThreads) != value {
+			t.Fatalf("threads %s became %d: %v", value, settings.OllamaThreads, err)
+		}
+	}
+	for _, value := range []string{"-1", "65", "'4'"} {
+		if _, err := Parse([]byte("[ollama]\nthreads = "+value+"\n"), "config.toml"); err == nil {
+			t.Fatalf("allowed invalid threads = %s", value)
+		}
+	}
+	if _, err := ParseRepository([]byte("[ollama]\nthreads = 4\n"), ".zsh-git-good.toml"); err == nil {
+		t.Fatal("repository allowed to change Ollama CPU threads")
 	}
 }
 

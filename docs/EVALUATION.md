@@ -37,8 +37,9 @@ zsh-git-good evaluate --repo /absolute/path/to/repository --limit 50 --json
 ```
 
 The runner selects non-merge commits with one parent, reads the parent tree
-through Git's local object database, and applies each parent-to-commit patch to
-a temporary staged index. It does not check a historical working tree into this
+through Git's local object database, then sets the temporary HEAD to the
+parent and reads the commit tree into the index. The runner verifies the index
+reconstructs the expected tree. These replays use `local-history-v2`. It does not check a historical working tree into this
 project and it does not write raw diffs into either report. The original commit
 subject is retained only in the private local report as a review reference.
 Merge commits are skipped and reported as such.
@@ -63,8 +64,8 @@ runtime interruption, RSS samples, and rejection rationale are in
 [EXECPLAN-LIVE-MODEL.md](EXECPLAN-LIVE-MODEL.md).
 
 No prompt change, held-out run, or human preference claim follows from failed
-development gating. The deterministic provider remains the default; the tested
-Ollama models are not recommended on this host under the product's 10-second
+development gating. The tested Ollama models failed those qualification
+checks and are not recommended on this host under the product's 10-second
 background deadline.
 
 ## Metrics and interpretation

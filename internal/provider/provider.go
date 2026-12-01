@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/gongahkia/zsh-git-good/internal/candidate"
@@ -20,6 +21,7 @@ const (
 )
 
 var (
+	commitTypes  = []string{"chore", "feat", "fix", "refactor", "docs", "test", "perf", "build", "ci", "style", "revert"}
 	messageType  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,15}$`)
 	messageScope = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,39}$`)
 	evidenceID   = regexp.MustCompile(`^(metadata|change|diff):[a-z0-9._-]+$`)
@@ -28,6 +30,9 @@ var (
 type Request struct {
 	Evidence           []repoctx.Evidence
 	StagedPatch        string
+	LocalPatch         string
+	IndexTree          string
+	Head               string
 	CWD                string
 	Context            string
 	ContextFingerprint string
@@ -43,6 +48,8 @@ type Candidate struct {
 	Scope       string   `json:"scope,omitempty"`
 	Subject     string   `json:"subject"`
 	EvidenceIDs []string `json:"evidence_ids"`
+	// EvidencePriority is assigned only by the local staged-facts generator.
+	EvidencePriority int `json:"-"`
 }
 
 type Metadata struct {
@@ -94,6 +101,8 @@ func Fallback(settings config.Settings) Provider {
 }
 
 func IsCloud(name string) bool { return cloud.ValidProvider(name) }
+
+func IsConventionalType(name string) bool { return slices.Contains(commitTypes, name) }
 
 func (value Candidate) Valid() bool {
 	if !messageType.MatchString(value.Type) || value.Subject == "" || len(value.EvidenceIDs) == 0 || len(value.EvidenceIDs) > 8 {
