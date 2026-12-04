@@ -74,11 +74,13 @@ func run(arguments []string) error {
 				return controlCommand("status", arguments[2:])
 			case "scope":
 				return controlScope(arguments[2:])
+			case "provider":
+				return repoProvider(arguments[2:])
 			case "prompt":
 				return controlPrompt(arguments[2:], os.Stdin, os.Stderr, os.Stdout)
 			}
 		}
-		return errors.New("usage: zsh-git-good control status [--repo] [--cwd directory] [--json] or control scope {all|ask}")
+		return errors.New("usage: zsh-git-good control {status|scope|provider}")
 	case "feedback":
 		return feedbackCommand(arguments[1:])
 	case "fingerprint":
@@ -95,6 +97,8 @@ func run(arguments []string) error {
 		return explain(arguments[1:])
 	case "status":
 		return status(arguments[1:])
+	case "usage":
+		return usageCommand(arguments[1:])
 	case "review":
 		return reviewCommand(arguments[1:])
 	case "evaluate":
@@ -119,7 +123,7 @@ func run(arguments []string) error {
 }
 
 func usage() error {
-	return errors.New("usage: zsh-git-good {help|version|setup|uninstall|undo|doctor|config|enable|disable|snooze|control status|feedback|status|fingerprint|context|observe|suggest|candidates|explain|evaluate|review|model|permissions|cloud|compose|activity|learning|daemon serve|daemon stop}")
+	return errors.New("usage: zsh-git-good {help|version|setup|uninstall|undo|doctor|config|enable|disable|snooze|control|feedback|status|usage|fingerprint|context|observe|suggest|candidates|explain|evaluate|review|model|permissions|cloud|compose|activity|learning|daemon serve|daemon stop}")
 }
 
 func versionCommand(arguments []string) error {
@@ -872,6 +876,9 @@ func cloudStatus(arguments []string) error {
 	}
 	for _, grant := range grants {
 		fmt.Printf("provider: %s\ncontext_classes: %s\n", grant.Provider, joinCloudClasses(grant.Classes))
+		if grant.Repository != "" {
+			fmt.Println("repository_id:", grant.Repository)
+		}
 	}
 	if len(grants) == 0 {
 		fmt.Println("no cloud context is granted")
@@ -880,8 +887,9 @@ func cloudStatus(arguments []string) error {
 }
 
 func cloudGrant(arguments []string) error {
+	const usage = "usage: zsh-git-good cloud grant <provider> --classes <classes> --confirm [--repo [--cwd directory]] [--json]"
 	if len(arguments) == 0 || !cloud.ValidProvider(arguments[0]) {
-		return errors.New("usage: zsh-git-good cloud grant <provider> --classes <comma-separated-classes> --confirm [--json]")
+		return errors.New(usage)
 	}
 	providerName := arguments[0]
 	flags := flag.NewFlagSet("cloud grant", flag.ContinueOnError)
@@ -889,8 +897,18 @@ func cloudGrant(arguments []string) error {
 	classesValue := flags.String("classes", "", "comma-separated context classes")
 	confirm := flags.Bool("confirm", false, "confirm complete replacement of this provider grant")
 	jsonOutput := flags.Bool("json", false, "emit JSON")
-	if err := flags.Parse(arguments[1:]); err != nil || flags.NArg() != 0 || !*confirm || *classesValue == "" {
-		return errors.New("usage: zsh-git-good cloud grant <provider> --classes <comma-separated-classes> --confirm [--json]")
+	repo := flags.Bool("repo", false, "grant for this repository")
+	cwd := flags.String("cwd", "", "repository directory")
+	if err := flags.Parse(arguments[1:]); err != nil || flags.NArg() != 0 || !*confirm || *classesValue == "" || (*cwd != "" && !*repo) {
+		return errors.New(usage)
+	}
+	id := ""
+	if *repo {
+		var err error
+		id, err = repositoryID(*cwd)
+		if err != nil {
+			return err
+		}
 	}
 	classes := make([]cloud.ContextClass, 0)
 	for _, value := range strings.Split(*classesValue, ",") {
@@ -900,7 +918,7 @@ func cloudGrant(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	grant, err := store.Set(providerName, classes)
+	grant, err := store.SetFor(providerName, id, classes)
 	if err != nil {
 		return err
 	}
@@ -909,18 +927,35 @@ func cloudGrant(arguments []string) error {
 		return printJSON(grant)
 	}
 	fmt.Printf("provider: %s\ncontext_classes: %s\n", grant.Provider, joinCloudClasses(grant.Classes))
+	if id != "" {
+		fmt.Println("repository_id:", id)
+	}
 	return nil
 }
 
 func cloudRevoke(arguments []string) error {
-	if len(arguments) != 1 || !cloud.ValidProvider(arguments[0]) {
-		return errors.New("usage: zsh-git-good cloud revoke <provider>")
+	const usage = "usage: zsh-git-good cloud revoke <provider> [--repo [--cwd directory]]"
+	if len(arguments) == 0 || !cloud.ValidProvider(arguments[0]) {
+		return errors.New(usage)
+	}
+	flags, cwd, _ := commonFlags("cloud revoke")
+	repo := flags.Bool("repo", false, "block this provider for this repository")
+	if err := flags.Parse(arguments[1:]); err != nil || flags.NArg() != 0 || (*cwd != "" && !*repo) {
+		return errors.New(usage)
+	}
+	id := ""
+	if *repo {
+		var err error
+		id, err = repositoryID(*cwd)
+		if err != nil {
+			return err
+		}
 	}
 	store, err := cloudStore()
 	if err != nil {
 		return err
 	}
-	if err := store.Revoke(arguments[0]); err != nil {
+	if err := store.RevokeFor(arguments[0], id); err != nil {
 		return err
 	}
 	notifyCloudChanged(arguments[0])
@@ -955,7 +990,7 @@ func cloudPreview(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	grant, err := store.Grant(*providerName)
+	grant, err := store.GrantFor(*providerName, state.RepoID)
 	if err != nil {
 		return err
 	}

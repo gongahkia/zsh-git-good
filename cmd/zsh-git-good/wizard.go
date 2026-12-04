@@ -2,38 +2,63 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gongahkia/zsh-git-good/internal/config"
+	"github.com/gongahkia/zsh-git-good/internal/learning"
+	"github.com/gongahkia/zsh-git-good/internal/provider"
 )
 
 type wizard struct {
-	scanner *bufio.Scanner
-	output  io.Writer
+	reader   *bufio.Reader
+	output   io.Writer
+	terminal *wizardTerminal
 }
 
 func newWizard(input io.Reader, output io.Writer) wizard {
-	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 1024), 64<<10)
-	return wizard{scanner: scanner, output: output}
+	result := wizard{reader: bufio.NewReaderSize(input, 64<<10), output: output}
+	if os.Getenv("TERM") != "dumb" && setupHasTerminal(input, output) {
+		result.terminal = &wizardTerminal{input: input.(*os.File)}
+	}
+	return result
+}
+
+func (wizard wizard) readLine() (string, error) {
+	line, err := wizard.reader.ReadSlice('\n')
+	if err == io.EOF && len(line) != 0 {
+		err = nil
+	}
+	return strings.TrimSpace(string(line)), err
 }
 
 func (wizard wizard) ask(prompt, fallback string, choices []string) (string, error) {
+	if wizard.terminal != nil && len(choices) != 0 {
+		options := make([]wizardOption, 0, len(choices))
+		for _, choice := range choices {
+			options = append(options, wizardOption{value: choice, label: choice})
+		}
+		if value, handled, err := wizard.terminalChoice(prompt, fallback, options); handled {
+			return value, err
+		}
+	}
 	for {
 		fmt.Fprintf(wizard.output, "%s [%s]: ", prompt, fallback)
-		if !wizard.scanner.Scan() {
-			if err := wizard.scanner.Err(); err != nil {
-				return "", err
-			}
+		answer, err := wizard.readLine()
+		if err == io.EOF {
 			return "", errors.New("wizard input ended; no changes applied")
 		}
-		answer := strings.TrimSpace(wizard.scanner.Text())
+		if err != nil {
+			return "", err
+		}
 		if answer == "" {
 			answer = fallback
 		}
@@ -150,7 +175,7 @@ func (wizard wizard) providerPreferences(settings config.Settings, values prefer
 
 func (wizard wizard) rattlePreference(settings config.Settings, values preferenceFlags) error {
 	choices := config.RattleOptions()
-	rattle, err := wizard.ask("Loading rattle ("+strings.Join(choices, ", ")+")", settings.Rattle, choices)
+	rattle, err := wizard.ask("Loading rattle", settings.Rattle, choices)
 	if err == nil {
 		values["zsh.rattle"] = rattle
 	}
@@ -164,10 +189,38 @@ func (wizard wizard) messagePreferences(settings config.Settings, values prefere
 		fmt.Fprintln(wizard.output, "  conventional  fix(parser): handle empty input")
 		fmt.Fprintln(wizard.output, "  type-only     fix: handle empty input")
 		fmt.Fprintln(wizard.output, "  plain         Handle empty input")
+		fmt.Fprintln(wizard.output, "  match         Follow the style of each repository's recent commits")
 		var err error
-		convention, err = wizard.ask("Commit message format", settings.MessageConvention, config.ConventionOptions())
+		fallback := settings.MessageConvention
+		if settings.MatchRepositoryStyle {
+			fallback = "match"
+		}
+		convention, err = wizard.ask("Commit message format", fallback, append(config.ConventionOptions(), "match"))
 		if err != nil {
 			return err
+		}
+		if convention == "match" {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			style, samples := learning.MatchRepositoryStyle(ctx, ".", settings.RepositoryDefaults())
+			cancel()
+			example := provider.Candidate{Type: "fix", Scope: "parser", Subject: "handle empty input"}
+			if style.Capitalization == "sentence" {
+				example.Subject = "Handle empty input"
+			}
+			if samples == 0 {
+				fmt.Fprintln(wizard.output, "This repository has insufficient recent history. Your default style will be used here.")
+			} else {
+				fmt.Fprintf(wizard.output, "Suggested style from %d recent commits\n", samples)
+			}
+			fmt.Fprintln(wizard.output, " ", example.FormatSubject(style.Convention))
+			choice, err := wizard.ask("Match each repository's style", "yes", []string{"yes", "no"})
+			if err == nil && choice == "yes" {
+				values["commit.match_repository"] = "true"
+			}
+			return err
+		}
+		if _, explicitMatch := values["commit.match_repository"]; !explicitMatch && settings.MatchRepositoryStyle {
+			values["commit.match_repository"] = "false"
 		}
 		values["commit.convention"] = convention
 	}

@@ -118,6 +118,15 @@ func (backend *Harness) Generate(ctx context.Context, request Request) (Response
 	if err := command.Start(); err != nil {
 		return Response{}, fmt.Errorf("%s could not start", backend.settings.Provider)
 	}
+	if request.ReportUsage != nil {
+		defer func() {
+			tokens := responseTokens(output.buffer.Bytes(), backend.settings.Provider)
+			if backend.settings.Provider == "codex" {
+				_, tokens, _ = codexEvents(output.buffer.Bytes())
+			}
+			request.ReportUsage(backend.Metadata(), tokens)
+		}()
+	}
 	finished := make(chan error, 1)
 	go func() { finished <- command.Wait() }()
 	grantCheck := time.NewTicker(100 * time.Millisecond)
@@ -178,7 +187,7 @@ func (backend *Harness) arguments(root, schema string) ([]string, error) {
 		if effort := backend.Metadata().Settings["reasoning_effort"]; effort != "" {
 			args = append(args, "-c", `model_reasoning_effort="`+effort+`"`)
 		}
-		return append(args, "-c", "project_doc_max_bytes=0", "-c", "features.skip_host_skill_discovery=true", "-c", `approval_policy="never"`, "-c", `web_search="disabled"`, "--output-schema", path, "--color", "never", "-"), nil
+		return append(args, "-c", "project_doc_max_bytes=0", "-c", "features.skip_host_skill_discovery=true", "-c", `approval_policy="never"`, "-c", `web_search="disabled"`, "--output-schema", path, "--json", "--color", "never", "-"), nil
 	case "claude-code":
 		// structured output uses an internal return tool; deny MCP without removing it.
 		args := append([]string{"--print"}, modelArgs...)
@@ -273,7 +282,11 @@ func (backend *Harness) environment(root string) ([]string, error) {
 func (backend *Harness) decode(output []byte) (Response, error) {
 	metadata := backend.Metadata()
 	if backend.settings.Provider == "codex" {
-		return structuredResponse(string(output), metadata)
+		text, _, err := codexEvents(output)
+		if err != nil {
+			return Response{}, err
+		}
+		return structuredResponse(text, metadata)
 	}
 	if backend.settings.Provider == "claude-code" {
 		var value struct {

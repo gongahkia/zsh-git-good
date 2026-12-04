@@ -85,20 +85,21 @@ func ShellFile(ctx context.Context, override string, environment []string) (stri
 }
 
 type ShellReport struct {
-	Login            bool              `json:"login"`
-	Loaded           bool              `json:"loaded"`
-	DependencyLoaded bool              `json:"dependency_loaded"`
-	PluginContract   string            `json:"plugin_contract"`
-	PluginSource     string            `json:"plugin_source"`
-	DependencySource string            `json:"dependency_source"`
-	Binary           string            `json:"binary"`
-	Strategies       []string          `json:"strategies"`
-	Async            bool              `json:"async"`
-	CycleBinding     string            `json:"cycle_binding"`
-	CycleKeymaps     []string          `json:"cycle_keymaps"`
-	Bindings         map[string]string `json:"bindings"`
-	PreviousBindings map[string]string `json:"previous_bindings"`
-	Stderr           string            `json:"startup_diagnostics,omitempty"`
+	Login              bool              `json:"login"`
+	Loaded             bool              `json:"loaded"`
+	DependencyLoaded   bool              `json:"dependency_loaded"`
+	PluginContract     string            `json:"plugin_contract"`
+	PluginSource       string            `json:"plugin_source"`
+	DependencySource   string            `json:"dependency_source"`
+	Binary             string            `json:"binary"`
+	Strategies         []string          `json:"strategies"`
+	Async              bool              `json:"async"`
+	CycleBinding       string            `json:"cycle_binding"`
+	CycleKeymaps       []string          `json:"cycle_keymaps"`
+	Bindings           map[string]string `json:"bindings"`
+	PreviousBindings   map[string]string `json:"previous_bindings"`
+	SuggestionBindings string            `json:"suggestion_bindings,omitempty"`
+	Stderr             string            `json:"startup_diagnostics,omitempty"`
 }
 
 // Probe runs the user's actual interactive startup files. It does not prepend
@@ -114,6 +115,12 @@ builtin print -rn -- "${commands[zsh-git-good]:-}"$'\0'"${(j:,:)ZSH_AUTOSUGGEST_
 for zgg_map in emacs viins vicmd; do
   builtin print -rn -- "$zgg_map"$'\0'"$(bindkey -M "$zgg_map" "$zgg_cycle" 2>/dev/null)"$'\0'"${_ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS[$zgg_map]:-}"$'\0'
 done
+zgg_bindings=""
+if (( ${+functions[zsh_git_good_bindings]} && ${+functions[_zsh_autosuggest_bind_widgets]} )); then
+  _zsh_autosuggest_bind_widgets >/dev/null 2>&1
+  zgg_bindings="$(zsh_git_good_bindings)"
+fi
+builtin print -rn -- "$zgg_bindings"$'\0'
 builtin print -rn -- $'ZGG_END\0'`
 	mode := "-ic"
 	if login {
@@ -132,7 +139,7 @@ builtin print -rn -- $'ZGG_END\0'`
 			continue
 		}
 		data := fields[index+1:]
-		if len(data) < 20 || string(data[19]) != "ZGG_END" {
+		if len(data) < 21 || string(data[20]) != "ZGG_END" {
 			break
 		}
 		result.Loaded, result.DependencyLoaded = string(data[0]) == "1", string(data[1]) == "1"
@@ -148,6 +155,7 @@ builtin print -rn -- $'ZGG_END\0'`
 			result.Bindings[string(data[offset])] = string(data[offset+1])
 			result.PreviousBindings[string(data[offset])] = string(data[offset+2])
 		}
+		result.SuggestionBindings = string(data[19])
 		return result, err
 	}
 	return result, fmt.Errorf("interactive shell did not complete its activation probe: %s: %w", stderr, errors.Join(err, io.ErrUnexpectedEOF))

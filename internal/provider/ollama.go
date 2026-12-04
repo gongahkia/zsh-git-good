@@ -201,6 +201,10 @@ func (ollama *Ollama) Generate(ctx context.Context, request Request) (Response, 
 		Response string `json:"response"`
 		Done     bool   `json:"done"`
 	}
+	var tokens *TokenUsage
+	if request.ReportUsage != nil {
+		defer func() { request.ReportUsage(ollama.Metadata(), tokens) }()
+	}
 	if err := ollama.request(ctx, http.MethodPost, "/api/generate", body, &generated); err != nil {
 		kind := "transport"
 		switch {
@@ -213,6 +217,7 @@ func (ollama *Ollama) Generate(ctx context.Context, request Request) (Response, 
 		}
 		return Response{}, &GenerationError{Kind: kind, Cause: err}
 	}
+	tokens = &TokenUsage{Input: int64(generated.PromptEvalCount), Output: int64(generated.EvalCount)}
 	if generated.DoneReason != "stop" && generated.DoneReason != "length" {
 		generated.DoneReason = "unknown"
 	}

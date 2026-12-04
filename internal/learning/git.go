@@ -6,14 +6,43 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+
+	"github.com/gongahkia/zsh-git-good/internal/config"
 )
 
 const maxGitMetadata = 32 * 1024
 
+// MatchRepositoryStyle uses a majority of at least three recent subjects.
+// A tie or sparse history leaves that part of the configured style in place.
+func MatchRepositoryStyle(ctx context.Context, cwd string, policy config.RepositoryPolicy) (config.RepositoryPolicy, int) {
+	stats, err := Historical(ctx, cwd)
+	if err != nil || stats.Samples < 3 {
+		return policy, 0
+	}
+	if stats.Conventional*2 > stats.Samples {
+		scoped := 0
+		for _, count := range stats.Scopes {
+			scoped += count
+		}
+		policy.Convention = config.ConventionTypeOnly
+		if scoped*2 > stats.Conventional {
+			policy.Convention = config.ConventionConventional
+		}
+	} else if stats.Conventional*2 < stats.Samples {
+		policy.Convention = config.ConventionPlain
+	}
+	if stats.Lowercase*2 > stats.Samples {
+		policy.Capitalization = "lower"
+	} else if stats.Lowercase*2 < stats.Samples {
+		policy.Capitalization = "sentence"
+	}
+	return policy, stats.Samples
+}
+
 // Historical reads a bounded local commit-metadata sample and immediately
 // reduces it to aggregate style statistics. No subject or body is persisted.
 func Historical(ctx context.Context, cwd string) (Stats, error) {
-	output, err := gitOutput(ctx, cwd, maxGitMetadata, "log", "-n", "64", "--format=%s%x00%b%x00")
+	output, err := gitOutput(ctx, cwd, maxGitMetadata, "log", "-z", "-n", "64", "--format=%s%x00%b")
 	if err != nil {
 		return Stats{}, err
 	}

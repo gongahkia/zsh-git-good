@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gongahkia/zsh-git-good/internal/config"
+	"github.com/gongahkia/zsh-git-good/internal/control"
 )
 
 const (
@@ -51,6 +52,7 @@ type State struct {
 	WorktreeID         string       `json:"worktree_id,omitempty"`
 	Head               string       `json:"head,omitempty"`
 	Branch             string       `json:"branch,omitempty"`
+	ProviderMode       string       `json:"provider_mode,omitempty"`
 	IndexTree          string       `json:"index_tree,omitempty"`
 	Config             string       `json:"config_version,omitempty"`
 	ContextFingerprint string       `json:"context_fingerprint,omitempty"`
@@ -159,6 +161,17 @@ func Snapshot(ctx context.Context, cwd string) (State, error) {
 		return State{Availability: Unsupported, Reason: err.Error(), Root: root, RepoID: state.RepoID, WorktreeID: state.WorktreeID}, nil
 	}
 	state.Config = digest(settings.Version + "\x00" + repoConfig)
+	controlsPath, err := control.Path()
+	if err != nil {
+		return State{}, err
+	}
+	controls, err := control.Load(controlsPath)
+	if err != nil {
+		return State{Availability: Unsupported, Reason: err.Error(), Root: root, RepoID: state.RepoID, WorktreeID: state.WorktreeID}, nil
+	}
+	if state.ProviderMode = controls.Providers[state.RepoID]; state.ProviderMode != "" {
+		state.Config = digest(state.Config + "\x00" + state.ProviderMode)
+	}
 	state.ContextFingerprint = fingerprint("context", ContextVersion, state.RepoID, state.WorktreeID, state.Head, state.IndexTree, state.Branch, state.Config)
 	state.Fingerprint = fingerprint(state.RepoID, state.WorktreeID, state.Head, state.IndexTree, GeneratorVersion, state.Config, state.ContextFingerprint)
 	return state, nil

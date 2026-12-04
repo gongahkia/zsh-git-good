@@ -44,44 +44,45 @@ func ConventionOptions() []string {
 }
 
 type Settings struct {
-	IdleTimeout         time.Duration `config:"daemon.idle_timeout"`
-	MaxRepositories     int           `config:"daemon.max_active_repositories"`
-	MaxGenerationJobs   int           `config:"daemon.max_generation_concurrency"`
-	CacheMaxRecords     int           `config:"cache.max_records"`
-	CacheMaxBytes       int64         `config:"cache.max_bytes"`
-	CacheMaxAge         time.Duration `config:"cache.max_age"`
-	Provider            string        `config:"provider.name"`
-	ProviderModel       string        `config:"provider.model"`
-	ProviderTimeout     time.Duration `config:"provider.timeout"`
-	ProviderBaseURL     string        `config:"provider.base_url"`
-	ProviderKeyEnv      string        `config:"provider.api_key_env"`
-	ReasoningEffort     string        `config:"provider.reasoning_effort"`
-	ProviderExecutable  string        `config:"provider.executable"`
-	OpenCodeNativeAuth  bool          `config:"provider.opencode_native_auth"`
-	OllamaContextTokens int           `config:"ollama.context_tokens"`
-	OllamaOutputTokens  int           `config:"ollama.output_tokens"`
-	OllamaThreads       int           `config:"ollama.threads"`
-	OllamaKeepAlive     time.Duration `config:"ollama.keep_alive"`
-	OllamaColdTimeout   time.Duration `config:"ollama.cold_timeout"`
-	ProviderFallback    string        `config:"provider.fallback"`
-	GroundingPolicy     string        `config:"grounding.ambiguity"`
-	ActivityRetention   time.Duration `config:"activity.retention"`
-	ActivityMaxEvents   int           `config:"activity.max_events"`
-	Rattle              string        `config:"zsh.rattle"`
-	CycleKeybinding     string        `config:"zsh.cycle_keybinding"`
-	CycleKeymaps        []string      `config:"zsh.cycle_keymaps"`
-	Verbose             bool          `config:"diagnostics.verbose"`
-	MessageConvention   string        `config:"commit.convention"`
-	MessageTypes        []string      `config:"commit.types"`
-	MessageScopes       []string      `config:"commit.scopes"`
-	MessageScopePaths   []string      `config:"commit.scope_paths"`
-	MessageLineLength   int           `config:"commit.line_length"`
-	MessageCaps         string        `config:"commit.capitalization"`
-	MessageBody         string        `config:"commit.body"`
-	ScopeMode           string        `config:"commit.scope_mode"`
-	CandidateCount      int           `config:"suggestions.candidate_count"`
-	LearningEnabled     bool          `config:"learning.enabled"`
-	Version             string
+	IdleTimeout          time.Duration `config:"daemon.idle_timeout"`
+	MaxRepositories      int           `config:"daemon.max_active_repositories"`
+	MaxGenerationJobs    int           `config:"daemon.max_generation_concurrency"`
+	CacheMaxRecords      int           `config:"cache.max_records"`
+	CacheMaxBytes        int64         `config:"cache.max_bytes"`
+	CacheMaxAge          time.Duration `config:"cache.max_age"`
+	Provider             string        `config:"provider.name"`
+	ProviderModel        string        `config:"provider.model"`
+	ProviderTimeout      time.Duration `config:"provider.timeout"`
+	ProviderBaseURL      string        `config:"provider.base_url"`
+	ProviderKeyEnv       string        `config:"provider.api_key_env"`
+	ReasoningEffort      string        `config:"provider.reasoning_effort"`
+	ProviderExecutable   string        `config:"provider.executable"`
+	OpenCodeNativeAuth   bool          `config:"provider.opencode_native_auth"`
+	OllamaContextTokens  int           `config:"ollama.context_tokens"`
+	OllamaOutputTokens   int           `config:"ollama.output_tokens"`
+	OllamaThreads        int           `config:"ollama.threads"`
+	OllamaKeepAlive      time.Duration `config:"ollama.keep_alive"`
+	OllamaColdTimeout    time.Duration `config:"ollama.cold_timeout"`
+	ProviderFallback     string        `config:"provider.fallback"`
+	GroundingPolicy      string        `config:"grounding.ambiguity"`
+	ActivityRetention    time.Duration `config:"activity.retention"`
+	ActivityMaxEvents    int           `config:"activity.max_events"`
+	Rattle               string        `config:"zsh.rattle"`
+	CycleKeybinding      string        `config:"zsh.cycle_keybinding"`
+	CycleKeymaps         []string      `config:"zsh.cycle_keymaps"`
+	Verbose              bool          `config:"diagnostics.verbose"`
+	MessageConvention    string        `config:"commit.convention"`
+	MatchRepositoryStyle bool          `config:"commit.match_repository"`
+	MessageTypes         []string      `config:"commit.types"`
+	MessageScopes        []string      `config:"commit.scopes"`
+	MessageScopePaths    []string      `config:"commit.scope_paths"`
+	MessageLineLength    int           `config:"commit.line_length"`
+	MessageCaps          string        `config:"commit.capitalization"`
+	MessageBody          string        `config:"commit.body"`
+	ScopeMode            string        `config:"commit.scope_mode"`
+	CandidateCount       int           `config:"suggestions.candidate_count"`
+	LearningEnabled      bool          `config:"learning.enabled"`
+	Version              string
 }
 
 func Default() Settings {
@@ -364,6 +365,12 @@ func Parse(content []byte, path string) (settings Settings, resultErr error) {
 		if err != nil {
 			return Settings{}, errors.New("learning.enabled must be true or false")
 		}
+	}
+	if value, ok := values["commit.match_repository"]; ok {
+		if value != "true" && value != "false" {
+			return Settings{}, errors.New("commit.match_repository must be true or false")
+		}
+		settings.MatchRepositoryStyle = value == "true"
 	}
 	messagePolicy, err := applyRepositoryValues(values, path, DefaultRepositoryPolicy())
 	if err != nil {

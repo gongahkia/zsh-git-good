@@ -41,11 +41,11 @@ allows using submitted data to improve the model. Review its
 
 ## Grant and preview
 
-Grants are user-global, provider-specific records at
+Grants are provider-specific records at
 `$XDG_DATA_HOME/zsh-git-good/cloud-grants.json` (or the private data-path
-override). The file is owner-only `0600` inside a private `0700` directory and
-has no repository identifier, source text, endpoint, or credential. Repository
-configuration has no grammar for these permissions.
+override). The owner-only file records approved context classes and the hashed
+repository identity for scoped grants. Repository configuration has no grammar
+for these permissions.
 
 Grant the complete desired set at once. `--confirm` and replacement semantics
 mean adding a new class requires a fresh explicit consent command; one
@@ -56,6 +56,16 @@ zsh-git-good cloud status --json
 zsh-git-good cloud preview --provider openai --cwd . --json
 zsh-git-good cloud grant openai --classes staged_diff,repository_context --confirm
 zsh-git-good cloud revoke openai
+```
+
+Use `--repo` from the repository you want to authorize. A scoped grant takes
+precedence over any existing global grant. A scoped revoke blocks that provider
+for this repository, even when a global grant exists. Revoking without
+`--repo` removes the provider's global and repository approvals.
+
+```zsh
+zsh-git-good cloud grant codex --repo --classes staged_diff --confirm
+zsh-git-good cloud revoke codex --repo
 ```
 
 `preview` shows source categories, byte counts, truncation, and redaction
@@ -82,7 +92,9 @@ selection.
 
 ## Request lifecycle and cache identity
 
-Cloud requests run only in a daemon background job. Before a direct API request,
+Normal suggestions use daemon background jobs. The optional
+`setup test-provider --generate` uses the effective grant to generate against
+one disposable synthetic staged change. Before a direct API request,
 the adapter requires a current grant and exact staged-state proof. OpenAI permits at most one retry for transport failures or 408, 409, 429, and
 5xx responses, with another staged-state check. Anthropic and compatible APIs
 make one bounded attempt. Harness adapters check permission/current state before

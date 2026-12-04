@@ -3,8 +3,36 @@ package cloud
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestRepositoryGrantsDoNotAuthorizeOtherRepositories(t *testing.T) {
+	store, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal, work := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	classes := []ContextClass{StagedDiff}
+	if _, err := store.SetFor("codex", personal, classes); err != nil {
+		t.Fatal(err)
+	}
+	if grant, err := store.GrantFor("codex", work); err != nil || len(grant.Classes) != 0 {
+		t.Fatalf("personal grant applied to work: %+v %v", grant, err)
+	}
+	if _, err := store.Set("codex", classes); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RevokeFor("codex", work); err != nil {
+		t.Fatal(err)
+	}
+	if grant, err := store.GrantFor("codex", work); err != nil || len(grant.Classes) != 0 {
+		t.Fatalf("work denial inherited global grant: %+v %v", grant, err)
+	}
+	if grant, err := store.GrantFor("codex", personal); err != nil || !SameClasses(classes, grant.Classes) {
+		t.Fatalf("work denial changed personal grant: %+v %v", grant, err)
+	}
+}
 
 func TestGrantsArePrivateScopedAndReplaceWholeCapabilitySet(t *testing.T) {
 	directory := t.TempDir()

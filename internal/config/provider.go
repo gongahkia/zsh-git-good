@@ -16,6 +16,18 @@ func ValidProvider(name string) bool {
 	return false
 }
 
+func (settings Settings) WithRepositoryProvider(mode string) Settings {
+	switch mode {
+	case "offline":
+		settings.Provider, settings.ProviderModel = "deterministic", ""
+	case "local":
+		if settings.Provider != "auto" && settings.Provider != "ollama" {
+			settings.Provider, settings.ProviderModel = "auto", ""
+		}
+	}
+	return settings
+}
+
 func validateProvider(settings Settings) error {
 	if settings.ProviderExecutable != "" && (HarnessCommand(settings.Provider) == "" || !filepath.IsAbs(settings.ProviderExecutable) || strings.ContainsAny(settings.ProviderExecutable, "\x00\r\n")) {
 		return fmt.Errorf("provider.executable must be an absolute harness executable path")

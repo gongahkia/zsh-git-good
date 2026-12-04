@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gongahkia/zsh-git-good/internal/config"
 )
 
 func TestProfileStoresOnlyBoundedStyleAggregates(t *testing.T) {
@@ -151,6 +153,20 @@ func TestHistoricalAndRemoteNormalizationDiscardRawMetadata(t *testing.T) {
 	second := RemoteDigest("https://example.invalid/owner/repo")
 	if first != second || strings.Contains(NormalizeRemote("https://name:token@example.invalid/owner/repo.git?private=true#anchor"), "token") {
 		t.Fatalf("remote normalization leaked credentials")
+	}
+}
+
+func TestMatchRepositoryStyleUsesMultipleRecentCommits(t *testing.T) {
+	repository := t.TempDir()
+	learningGit(t, repository, "init", "-q", "-b", "main")
+	learningGit(t, repository, "config", "user.name", "Test")
+	learningGit(t, repository, "config", "user.email", "test@example.invalid")
+	for _, subject := range []string{"Fix parser", "Add checks", "fix(parser): Update code"} {
+		learningGit(t, repository, "commit", "--allow-empty", "-qm", subject)
+	}
+	style, samples := MatchRepositoryStyle(context.Background(), repository, config.DefaultRepositoryPolicy())
+	if samples != 3 || style.Convention != config.ConventionPlain || style.Capitalization != "sentence" {
+		t.Fatalf("inferred from %d samples: %+v", samples, style)
 	}
 }
 

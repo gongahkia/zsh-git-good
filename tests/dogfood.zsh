@@ -83,14 +83,16 @@ run_session
 run_session
 
 zmodload zsh/zpty || { print -u2 -- 'zsh/zpty is unavailable'; exit 1 }
+zmodload zsh/datetime
 # The rendering assertion below expects xterm's bright-black escape sequence.
 # CI may inherit TERM=dumb, which makes Zsh emit a different color sequence.
 zpty -be dogfood-pty env TERM=xterm-256color zsh -dfi
 
 pty_read_until() {
-  local marker=$1 line attempts=0
+  local marker=$1 line
+  local -F deadline=$(( EPOCHREALTIME + 8 ))
   REPLY=''
-  while (( attempts++ < 100 )); do
+  while (( EPOCHREALTIME < deadline )); do
     if zpty -r -t dogfood-pty line; then
       REPLY+=$line
       [[ $REPLY == *"$marker"* ]] && return 0
@@ -112,19 +114,24 @@ zpty -w dogfood-pty 'typeset -ga ZSH_AUTOSUGGEST_STRATEGY=(history)'
 zpty -w dogfood-pty 'bindkey -M emacs "^Xg" forward-char; ZSH_GIT_GOOD_CYCLE_KEYBINDING="^Xg"'
 zpty -w dogfood-pty 'autoload -Uz +X add-zle-hook-widget'
 zpty -w dogfood-pty "source \"$prefix/share/zsh-git-good/zsh-git-good.plugin.zsh\""
-pty_read_until 'ask once per repository'
+pty_read_until 'Ask once per repository'
+[[ $REPLY == *$'\e[2J'*'░▀▀█░█▀▀░█░█'* ]] || {
+  print -u2 -- 'the first interactive prompt did not clear the terminal and show the banner'
+  exit 1
+}
+zpty -w -n dogfood-pty $'\e[A\e[B\r'
+pty_read_until 'Skip this repository'
+zpty -w -n dogfood-pty $'\r'
+pty_read_until 'zsh-git-good-pty> '
 [[ $REPLY == *'Cycle key ^Xg in emacs replaced forward-char'* ]] || {
   print -u2 -- 'the first interactive prompt did not report the occupied cycle key'
   exit 1
 }
-zpty -w dogfood-pty '2'
-pty_read_until '? [y/N]: '
-zpty -w dogfood-pty 'n'
-pty_read_until 'zsh-git-good-pty> '
 [[ $(command "$prefix/bin/zsh-git-good" control status --repo --cwd "$root/declined") == *'repository control: disabled'* ]]
 zpty -w dogfood-pty "cd \"$repo\""
-pty_read_until '? [y/N]: '
-zpty -w dogfood-pty 'y'
+pty_read_until 'Skip this repository'
+zpty -w -n dogfood-pty $'\e[A\r'
+pty_read_until 'zsh-git-good-pty> '
 zpty -w dogfood-pty '[[ ${_ZSH_GIT_GOOD_SPINNER_ENABLED:-0} == 1 ]] && print -r -- __"SPINNER_HOOK_READY"__'
 pty_read_until '__SPINNER_HOOK_READY__'
 zpty -w dogfood-pty "capture_buffer() { print -r -- \"\$BUFFER\" > \"$root/accepted\"; }; zle -N capture_buffer; bindkey -e; bindkey '^Y' capture_buffer"

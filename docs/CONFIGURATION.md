@@ -45,6 +45,7 @@ max_events = 256                   # 1 through 4096 per repository/worktree
 [commit]
 convention = "conventional"       # conventional, type-only, or plain
 capitalization = "lower"          # lower or sentence
+match_repository = false          # infer format and capitalization from recent subjects
 
 [zsh]
 cycle_keybinding = "auto"
@@ -67,6 +68,47 @@ subjects in repositories that use your global defaults.
 
 ```zsh
 zsh-git-good setup customize --set commit.convention=plain --set commit.capitalization=sentence
+```
+
+Choose `match` in the first-install or customization wizard to follow recent
+commit subjects on each repository's current branch. The configured style
+provides defaults when there are fewer than three usable subjects. Explicit
+repository message policies take precedence over inferred preferences.
+
+## Repository provider and spending
+
+Inside a worktree, set the provider mode for its repository. Linked worktrees
+share the same choice. `inherit` uses the global provider. `local` uses Ollama
+discovery or a configured Ollama model. `offline` uses the deterministic draft
+generator. Remote providers still require explicit context grants.
+
+```zsh
+zsh-git-good control provider offline
+zsh-git-good control provider local --cwd /path/to/another/repo
+zsh-git-good control provider inherit
+```
+
+The usage report includes model attempts by month, repository, provider, and
+model. Add `--repo` for the current repository, `--month all` for retained
+months, or `--json` for scripting. The private ledger stores aggregate counts
+and repository labels for the most recent 12 UTC months. It includes optional
+test drafts and excludes cached suggestions and deterministic drafts.
+
+```zsh
+zsh-git-good usage
+zsh-git-good usage --repo --json
+```
+
+Estimates use the rates you supply in USD per million tokens. Set the fresh
+input and output rates and, when applicable, the cached input and cache write
+rates. Current rates apply to retained token totals. Calls without token counts
+or applicable rates appear as unpriced. Local Ollama has zero remote model cost.
+Provider invoices, CLI subscription fees, and calls made outside this plugin
+are outside the ledger.
+
+```text
+zsh-git-good usage rate <provider> <model> --input <rate> --output <rate>
+                       [--cached-input <rate>] [--cache-write <rate>]
 ```
 
 ## Repository message policy

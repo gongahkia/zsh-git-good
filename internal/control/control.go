@@ -31,10 +31,11 @@ type Rule struct {
 }
 
 type State struct {
-	Schema         int             `json:"schema"`
-	RepositoryMode string          `json:"repository_mode,omitempty"`
-	Global         Rule            `json:"global"`
-	Repositories   map[string]Rule `json:"repositories"`
+	Schema         int               `json:"schema"`
+	RepositoryMode string            `json:"repository_mode,omitempty"`
+	Global         Rule              `json:"global"`
+	Repositories   map[string]Rule   `json:"repositories"`
+	Providers      map[string]string `json:"repository_providers,omitempty"`
 }
 
 type Decision struct {
@@ -87,7 +88,35 @@ func Decode(data []byte) (State, error) {
 			return state, errors.New("invalid repository in control state")
 		}
 	}
+	if len(state.Providers) > MaxRepositories {
+		return state, errors.New("repository provider limit reached")
+	}
+	for repository, mode := range state.Providers {
+		if !ValidID(repository) || (mode != "local" && mode != "offline") {
+			return state, errors.New("invalid repository provider selection")
+		}
+	}
 	return state, nil
+}
+
+func SetProvider(path, repository, mode string) (State, error) {
+	if !ValidID(repository) || (mode != "inherit" && mode != "local" && mode != "offline") {
+		return State{}, errors.New("choose inherit, local, or offline for a valid repository")
+	}
+	return update(path, func(state *State) error {
+		if mode == "inherit" {
+			delete(state.Providers, repository)
+			return nil
+		}
+		if state.Providers == nil {
+			state.Providers = make(map[string]string)
+		}
+		if _, exists := state.Providers[repository]; !exists && len(state.Providers) >= MaxRepositories {
+			return errors.New("repository provider limit reached")
+		}
+		state.Providers[repository] = mode
+		return nil
+	})
 }
 
 func ValidID(value string) bool {

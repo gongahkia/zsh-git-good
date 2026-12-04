@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 	"github.com/gongahkia/zsh-git-good/internal/provider"
 	"github.com/gongahkia/zsh-git-good/internal/repoctx"
 	"github.com/gongahkia/zsh-git-good/internal/runtime"
+	"github.com/gongahkia/zsh-git-good/internal/usage"
 )
 
 type Record struct {
@@ -84,6 +86,7 @@ type Server struct {
 	socket      string
 	cacheDir    string
 	controlPath string // empty only in explicitly isolated evaluation/test servers
+	usagePath   string
 	build       Build
 
 	mu               sync.Mutex
@@ -262,6 +265,9 @@ func Serve(ctx context.Context, settings config.Settings, initialCWD string, bui
 		grants, _ = cloud.New(dataDir)
 	}
 	server := newServerWithCloud(settings, socket, cacheDir, events, learner, grants)
+	if dataErr == nil {
+		server.usagePath = usage.Path(dataDir)
+	}
 	if len(build) > 0 {
 		server.build = build[0]
 	} else {
@@ -427,7 +433,7 @@ func (server *Server) observeWithContext(parent context.Context, cwd string, ref
 	}
 	activityProvenance := server.activity.Provenance(state.RepoID, state.WorktreeID)
 	cached, cacheErr := server.load(state.Fingerprint)
-	if cacheErr == nil && cached.Cloud != nil && !server.cloudAllowed(*cached.Cloud) {
+	if cacheErr == nil && cached.Cloud != nil && !server.cloudAllowed(cached.Repository, *cached.Cloud) {
 		server.discardRecord(state.Fingerprint, true)
 		cacheErr = os.ErrNotExist
 	}
@@ -445,7 +451,7 @@ func (server *Server) observeWithContext(parent context.Context, cwd string, ref
 		}
 	}
 	server.active[state.Scope()] = active{cwd: cwd, seen: time.Now(), fingerprint: state.Fingerprint}
-	if record, ready := server.cache[state.Fingerprint]; ready && !server.expired(record) && matchesActivity(record, activityProvenance) && (record.Cloud == nil || server.cloudAllowed(*record.Cloud)) {
+	if record, ready := server.cache[state.Fingerprint]; ready && !server.expired(record) && matchesActivity(record, activityProvenance) && (record.Cloud == nil || server.cloudAllowed(record.Repository, *record.Cloud)) {
 		server.mu.Unlock()
 		return ipc.Reply{Version: ipc.Version, Status: "ready"}
 	}
@@ -497,19 +503,25 @@ func (server *Server) generate(ctx context.Context, expected gitstate.State, cwd
 		return
 	}
 	activityProvenance := server.activity.Provenance(expected.RepoID, expected.WorktreeID)
-	compiled, compileErr := server.compileContext(ctx, cwd, expected, activityProvenance.Signals)
+	selected, fallback := server.generationProviders(expected.ProviderMode)
+	compiled, compileErr := repoctx.CompileWithActivity(ctx, cwd, expected, selected.Metadata().Name, activityProvenance.Signals)
 	if compileErr != nil {
 		failure = "compile context: " + compileErr.Error()
 		return
 	}
-	repositoryPolicy, policyErr := config.LoadRepositoryPolicyWithDefaults(expected.Root, server.preferencesSnapshot().RepositoryDefaults())
+	settings := server.preferencesSnapshot()
+	defaults := settings.RepositoryDefaults()
+	if settings.MatchRepositoryStyle {
+		defaults, _ = learning.MatchRepositoryStyle(ctx, cwd, defaults)
+	}
+	repositoryPolicy, policyErr := config.LoadRepositoryPolicyWithDefaults(expected.Root, defaults)
 	if policyErr != nil {
 		failure = "load repository policy: " + policyErr.Error()
 		return
 	}
 	var preview Record
-	result := server.generateWithPreview(ctx, expected, cwd, compiled, func(fallback provider.Response) {
-		record, err := server.prepareRecord(ctx, expected, cwd, compiled, repositoryPolicy, activityProvenance, fallback, nil)
+	result := server.generateWithPreview(ctx, expected, cwd, compiled, selected, fallback, func(previewResponse provider.Response) {
+		record, err := server.prepareRecord(ctx, expected, cwd, compiled, repositoryPolicy, activityProvenance, previewResponse, nil, fallback)
 		if err == nil && server.publish(ctx, expected, cwd, record) == nil {
 			preview = record
 			failure = ""
@@ -527,7 +539,7 @@ func (server *Server) generate(ctx context.Context, expected gitstate.State, cwd
 	if len(preview.Candidates) > 0 && result.response.Metadata.Settings["fallback_from"] != "" {
 		return
 	}
-	record, err := server.prepareRecord(ctx, expected, cwd, compiled, repositoryPolicy, activityProvenance, result.response, result.cloud)
+	record, err := server.prepareRecord(ctx, expected, cwd, compiled, repositoryPolicy, activityProvenance, result.response, result.cloud, fallback)
 	if err == nil && len(preview.Candidates) > 0 {
 		if record.Provider.Settings["fallback_from"] != "" {
 			return
@@ -558,18 +570,16 @@ type generationResult struct {
 
 const localPreviewDelay = 200 * time.Millisecond
 
-func (server *Server) generateWithPreview(ctx context.Context, expected gitstate.State, cwd string, compiled repoctx.Compiled, publishPreview func(provider.Response)) generationResult {
-	server.providerMu.RLock()
-	name, fallback := server.provider.Metadata().Name, server.fallback
-	server.providerMu.RUnlock()
+func (server *Server) generateWithPreview(ctx context.Context, expected gitstate.State, cwd string, compiled repoctx.Compiled, selected, fallback provider.Provider, publishPreview func(provider.Response)) generationResult {
+	name := selected.Metadata().Name
 	if fallback == nil || (name != "auto" && name != "ollama") {
-		response, provenance, err := server.generateCandidates(ctx, cwd, expected, compiled)
+		response, provenance, err := server.generateCandidates(ctx, cwd, expected, compiled, selected, fallback)
 		return generationResult{response: response, cloud: provenance, err: err}
 	}
 
 	completed := make(chan generationResult, 1)
 	go func() {
-		response, provenance, err := server.generateCandidates(ctx, cwd, expected, compiled)
+		response, provenance, err := server.generateCandidates(ctx, cwd, expected, compiled, selected, fallback)
 		completed <- generationResult{response: response, cloud: provenance, err: err}
 	}()
 	timer := time.NewTimer(localPreviewDelay)
@@ -578,7 +588,7 @@ func (server *Server) generateWithPreview(ctx context.Context, expected gitstate
 	case result := <-completed:
 		return result
 	case <-timer.C:
-		if response, err := server.generateFallback(ctx, cwd, expected, compiled, name); err == nil && ctx.Err() == nil {
+		if response, err := generateFallback(ctx, cwd, expected, compiled, name, fallback); err == nil && ctx.Err() == nil {
 			response.Metadata.Settings["fallback_reason"] = "local model exceeded the initial wait"
 			publishPreview(response)
 		}
@@ -587,7 +597,7 @@ func (server *Server) generateWithPreview(ctx context.Context, expected gitstate
 	return <-completed
 }
 
-func (server *Server) prepareRecord(ctx context.Context, expected gitstate.State, cwd string, compiled repoctx.Compiled, repositoryPolicy config.RepositoryPolicy, activityProvenance activity.Provenance, generated provider.Response, cloudProvenance *CloudProvenance) (Record, error) {
+func (server *Server) prepareRecord(ctx context.Context, expected gitstate.State, cwd string, compiled repoctx.Compiled, repositoryPolicy config.RepositoryPolicy, activityProvenance activity.Provenance, generated provider.Response, cloudProvenance *CloudProvenance, fallbackProvider provider.Provider) (Record, error) {
 	policy := server.policy()
 	candidates, reports, err := rankCandidates(generated, compiled, policy, repositoryPolicy)
 	if err != nil {
@@ -597,7 +607,7 @@ func (server *Server) prepareRecord(ctx context.Context, expected gitstate.State
 		server.noteGenerationFailure("grounding")
 	}
 	if len(candidates) == 0 && (policy == "conservative" || policy == "hintable") {
-		if fallback, fallbackErr := server.generateFallback(ctx, cwd, expected, compiled, generated.Metadata.Name); fallbackErr == nil {
+		if fallback, fallbackErr := generateFallback(ctx, cwd, expected, compiled, generated.Metadata.Name, fallbackProvider); fallbackErr == nil {
 			fallback.Metadata.Settings["fallback_reason"] = "model candidates were withheld by grounding or policy"
 			generated, cloudProvenance = fallback, nil
 			candidates, reports, err = rankCandidates(generated, compiled, policy, repositoryPolicy)
@@ -750,18 +760,36 @@ func (server *Server) learningProfile(repository string) (learning.Profile, bool
 	return profile, true
 }
 
-func (server *Server) compileContext(ctx context.Context, cwd string, state gitstate.State, signals []activity.Signal) (repoctx.Compiled, error) {
+func (server *Server) generationProviders(mode string) (provider.Provider, provider.Provider) {
 	server.providerMu.RLock()
-	name := server.provider.Metadata().Name
-	server.providerMu.RUnlock()
-	return repoctx.CompileWithActivity(ctx, cwd, state, name, signals)
+	defer server.providerMu.RUnlock()
+	if mode == "offline" {
+		return provider.Deterministic{}, nil
+	}
+	if mode == "local" && server.preferences.Provider != "auto" && server.preferences.Provider != "ollama" {
+		settings := server.preferences.WithRepositoryProvider(mode)
+		local, _ := provider.New(settings)
+		return local, provider.Fallback(settings)
+	}
+	return server.provider, server.fallback
 }
 
-func (server *Server) generateCandidates(ctx context.Context, cwd string, expected gitstate.State, compiled repoctx.Compiled) (provider.Response, *CloudProvenance, error) {
-	server.providerMu.RLock()
-	selected, fallback := server.provider, server.fallback
-	server.providerMu.RUnlock()
+// VerifyDraft validates a synthetic onboarding result with normal ranking and
+// message policy. It deliberately has no deterministic fallback.
+func VerifyDraft(response provider.Response, compiled repoctx.Compiled, policy config.RepositoryPolicy) (string, error) {
+	candidates, _, err := rankCandidates(response, compiled, "conservative", policy)
+	if err != nil {
+		return "", err
+	}
+	if len(candidates) == 0 {
+		return "", errors.New("provider returned no usable grounded test draft")
+	}
+	return candidates[0].Message, nil
+}
+
+func (server *Server) generateCandidates(ctx context.Context, cwd string, expected gitstate.State, compiled repoctx.Compiled, selected, fallback provider.Provider) (provider.Response, *CloudProvenance, error) {
 	request := provider.Request{CWD: cwd, Context: compiled.Prompt(), ContextFingerprint: compiled.ContextFingerprint, Evidence: compiled.Evidence(), StagedPatch: compiled.StagedPatch(), LocalPatch: compiled.LocalPatch(), IndexTree: expected.IndexTree, Head: expected.Head}
+	request.ReportUsage = server.usageReporter(expected)
 	var response provider.Response
 	var provenance *CloudProvenance
 	var err error
@@ -789,7 +817,7 @@ func (server *Server) generateCloud(ctx context.Context, cwd string, expected gi
 	if server.cloud == nil {
 		return provider.Response{}, nil, fmt.Errorf("cloud grant storage is unavailable")
 	}
-	grant, err := server.cloud.Grant(selected.Metadata().Name)
+	grant, err := server.cloud.GrantFor(selected.Metadata().Name, expected.RepoID)
 	if err != nil || len(grant.Classes) == 0 {
 		return provider.Response{}, nil, fmt.Errorf("cloud context is not explicitly granted")
 	}
@@ -801,8 +829,8 @@ func (server *Server) generateCloud(ctx context.Context, cwd string, expected gi
 		return provider.Response{}, nil, fmt.Errorf("no selected cloud context is available for the granted classes")
 	}
 	provenance := &CloudProvenance{Provider: transmission.Provider, Classes: transmission.Classes, ContextFingerprint: transmission.ContextFingerprint}
-	request := provider.Request{Context: transmission.Prompt(), ContextFingerprint: transmission.ContextFingerprint}
-	request.Authorized = func(context.Context) bool { return server.cloudAllowed(*provenance) }
+	request := provider.Request{Context: transmission.Prompt(), ContextFingerprint: transmission.ContextFingerprint, ReportUsage: server.usageReporter(expected)}
+	request.Authorized = func(context.Context) bool { return server.cloudAllowed(expected.RepoID, *provenance) }
 	request.RetryAllowed = func(context.Context) bool { return server.cloudStateCurrent(ctx, cwd, expected) }
 	if !request.Authorized(ctx) || !request.RetryAllowed(ctx) {
 		return provider.Response{}, nil, fmt.Errorf("cloud transmission is no longer authorized for the staged state")
@@ -811,10 +839,18 @@ func (server *Server) generateCloud(ctx context.Context, cwd string, expected gi
 	return response, provenance, err
 }
 
-func (server *Server) generateFallback(ctx context.Context, cwd string, state gitstate.State, compiled repoctx.Compiled, selectedName string) (provider.Response, error) {
-	server.providerMu.RLock()
-	fallback := server.fallback
-	server.providerMu.RUnlock()
+func (server *Server) usageReporter(state gitstate.State) func(provider.Metadata, *provider.TokenUsage) {
+	if server.usagePath == "" {
+		return nil
+	}
+	return func(meta provider.Metadata, tokens *provider.TokenUsage) {
+		if err := usage.Record(server.usagePath, state.RepoID, filepath.Base(state.Root), meta, tokens, time.Now()); err != nil {
+			log.Printf("zsh-git-good usage: %v", err)
+		}
+	}
+}
+
+func generateFallback(ctx context.Context, cwd string, state gitstate.State, compiled repoctx.Compiled, selectedName string, fallback provider.Provider) (provider.Response, error) {
 	if fallback == nil || fallback.Metadata().Name == selectedName {
 		return provider.Response{}, fmt.Errorf("no distinct deterministic fallback is configured")
 	}
@@ -832,11 +868,11 @@ func noteFallback(response *provider.Response, selectedName string) {
 	response.Metadata.Settings["fallback_from"] = selectedName
 }
 
-func (server *Server) cloudAllowed(provenance CloudProvenance) bool {
+func (server *Server) cloudAllowed(repository string, provenance CloudProvenance) bool {
 	if server.cloud == nil || !cloud.ValidProvider(provenance.Provider) || len(provenance.Classes) == 0 || len(provenance.ContextFingerprint) != 64 {
 		return false
 	}
-	grant, err := server.cloud.Grant(provenance.Provider)
+	grant, err := server.cloud.GrantFor(provenance.Provider, repository)
 	return err == nil && cloud.SameClasses(grant.Classes, provenance.Classes)
 }
 
@@ -952,7 +988,7 @@ func (server *Server) lookup(request ipc.Request) ipc.Reply {
 		server.discardRecord(record.Fingerprint, false)
 		return ipc.Reply{Version: ipc.Version, Status: "stale"}
 	}
-	if record.Cloud != nil && !server.cloudAllowed(*record.Cloud) {
+	if record.Cloud != nil && !server.cloudAllowed(record.Repository, *record.Cloud) {
 		server.discardRecord(record.Fingerprint, true)
 		return ipc.Reply{Version: ipc.Version, Status: "stale"}
 	}

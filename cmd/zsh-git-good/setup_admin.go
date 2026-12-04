@@ -84,7 +84,8 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 	wizard := newWizard(input, output)
 	wizardAction := operation == "wizard" && !*noninteractive
 	if wizardAction {
-		choice, err := wizard.ask("Action: install, customize, repair, disable, remove", "install", []string{"install", "customize", "repair", "disable", "remove"})
+		wizard.introduce()
+		choice, err := wizard.ask("Setup action", "install", []string{"install", "customize", "repair", "disable", "remove"})
 		if err != nil {
 			return err
 		}
@@ -134,6 +135,7 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 		}
 	}
 	if firstInstall {
+		wizard.introduce()
 		explicitProvider := false
 		for key := range values {
 			if strings.HasPrefix(key, "provider.") {
@@ -164,6 +166,7 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 		return err
 	}
 	change := edit.Change{Before: snapshot, Data: content}
+	runProviderCheck := (firstInstall || wizardAction) && setupHasTerminal(input, output)
 	if !*jsonOutput {
 		for _, diagnostic := range repairs {
 			fmt.Fprintln(output, "Repair:", diagnostic.Error())
@@ -175,7 +178,13 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 				return err
 			}
 		}
-		return savePreferences(output, *jsonOutput, "setup customize", change, map[string]any{"preferences": snapshot.Path, "repairs": repairs})
+		if err := savePreferences(output, *jsonOutput, "setup customize", change, map[string]any{"preferences": snapshot.Path, "repairs": repairs}); err != nil {
+			return err
+		}
+		if runProviderCheck {
+			wizard.verifyProvider(content, snapshot.Path)
+		}
+		return nil
 	}
 	manager, err := lifecycleManager()
 	if err != nil {
@@ -304,6 +313,13 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 			if !sameFilePath(probe.Binary, filepath.Join(*prefix, "bin/zsh-git-good")) || !sameFilePath(probe.PluginSource, filepath.Join(*prefix, "share/zsh-git-good/zsh-git-good.plugin.zsh")) {
 				postErrors = append(postErrors, fmt.Errorf("interactive shell (login=%t) loaded a different helper or plugin; inspect doctor --check", login))
 			}
+			if runProviderCheck && !login && probe.Loaded {
+				if probe.SuggestionBindings != "" {
+					fmt.Fprintln(output, probe.SuggestionBindings)
+				} else {
+					fmt.Fprintln(output, "Run zsh_git_good_bindings in Zsh to see your accept and cycle shortcuts.")
+				}
+			}
 		}
 		report["shell_checks"] = probes
 	}
@@ -315,6 +331,9 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 	}
 	if !*jsonOutput {
 		fmt.Fprintln(output, "Open a new Zsh session to load your integration. Use config show or setup --wizard (customize action) to tune preferences.")
+	}
+	if runProviderCheck {
+		wizard.verifyProvider(content, snapshot.Path)
 	}
 	return errors.Join(postErrors...)
 }

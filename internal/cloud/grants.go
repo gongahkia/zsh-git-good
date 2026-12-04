@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+
+	"github.com/gongahkia/zsh-git-good/internal/control"
 )
 
 const SchemaVersion = 1
@@ -23,8 +25,9 @@ const (
 	BranchIdentifiers ContextClass = "branch_identifiers"
 	Activity          ContextClass = "activity"
 	OutputExcerpts    ContextClass = "output_excerpts"
-	maxGrantProviders              = 16
+	maxGrantProviders              = 16 + control.MaxRepositories*6
 	maxGrantClasses                = 6
+	maxGrantBytes                  = 256 * 1024
 )
 
 var allowedClasses = map[ContextClass]bool{
@@ -32,12 +35,12 @@ var allowedClasses = map[ContextClass]bool{
 	BranchIdentifiers: true, Activity: true, OutputExcerpts: true,
 }
 
-// Grant contains no repository identity, endpoint, credential, prompt, or
-// source content. A later grant replaces all classes for that provider, so an
-// expanded capability always requires a fresh explicit command.
+// Grant records approved classes for one provider, optionally in one repository.
+// An empty scoped grant overrides a global grant with an explicit denial.
 type Grant struct {
-	Provider string         `json:"provider"`
-	Classes  []ContextClass `json:"classes"`
+	Provider   string         `json:"provider"`
+	Classes    []ContextClass `json:"classes"`
+	Repository string         `json:"repository_id,omitempty"`
 }
 
 type permissions struct {
@@ -102,6 +105,10 @@ func SameClasses(left, right []ContextClass) bool {
 }
 
 func (store *Store) Grant(provider string) (Grant, error) {
+	return store.GrantFor(provider, "")
+}
+
+func (store *Store) GrantFor(provider, repository string) (Grant, error) {
 	if !ValidProvider(provider) {
 		return Grant{}, fmt.Errorf("unsupported cloud provider %q", provider)
 	}
@@ -109,17 +116,27 @@ func (store *Store) Grant(provider string) (Grant, error) {
 	if err != nil {
 		return Grant{}, err
 	}
+	effective := Grant{Provider: provider, Classes: []ContextClass{}}
 	for _, grant := range record.Grants {
 		if grant.Provider == provider {
-			return grant, nil
+			if grant.Repository == repository {
+				return grant, nil
+			}
+			if grant.Repository == "" {
+				effective = grant
+			}
 		}
 	}
-	return Grant{Provider: provider, Classes: []ContextClass{}}, nil
+	return effective, nil
 }
 
 // Set replaces a provider's complete grant. It deliberately cannot merge a
 // newly requested class into a prior consent record.
 func (store *Store) Set(provider string, classes []ContextClass) (Grant, error) {
+	return store.SetFor(provider, "", classes)
+}
+
+func (store *Store) SetFor(provider, repository string, classes []ContextClass) (Grant, error) {
 	if !ValidProvider(provider) {
 		return Grant{}, fmt.Errorf("unsupported cloud provider %q", provider)
 	}
@@ -127,30 +144,37 @@ func (store *Store) Set(provider string, classes []ContextClass) (Grant, error) 
 	if err != nil {
 		return Grant{}, err
 	}
-	record, err := store.load()
-	if err != nil {
-		return Grant{}, err
-	}
-	updated := Grant{Provider: provider, Classes: normalized}
-	found := false
-	for index := range record.Grants {
-		if record.Grants[index].Provider == provider {
-			record.Grants[index] = updated
-			found = true
-		}
-	}
-	if !found {
-		record.Grants = append(record.Grants, updated)
-	}
-	if err := store.save(record); err != nil {
-		return Grant{}, err
-	}
-	return updated, nil
+	updated := Grant{Provider: provider, Repository: repository, Classes: normalized}
+	return updated, store.updateGrant(updated, false)
 }
 
 func (store *Store) Revoke(provider string) error {
+	return store.RevokeFor(provider, "")
+}
+
+func (store *Store) RevokeFor(provider, repository string) error {
 	if !ValidProvider(provider) {
 		return fmt.Errorf("unsupported cloud provider %q", provider)
+	}
+	return store.updateGrant(Grant{Provider: provider, Repository: repository, Classes: []ContextClass{}}, true)
+}
+
+func (store *Store) updateGrant(updated Grant, revoke bool) error {
+	lock, err := os.OpenFile(store.path+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	info, err := lock.Stat()
+	if err != nil {
+		return err
+	}
+	stat, owned := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || !owned || int(stat.Uid) != os.Getuid() {
+		return fmt.Errorf("cloud grant lock is not private")
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
 	}
 	record, err := store.load()
 	if err != nil {
@@ -158,11 +182,16 @@ func (store *Store) Revoke(provider string) error {
 	}
 	kept := record.Grants[:0]
 	for _, grant := range record.Grants {
-		if grant.Provider != provider {
+		same := grant.Provider == updated.Provider && (grant.Repository == updated.Repository ||
+			(revoke && updated.Repository == "" && len(grant.Classes) > 0))
+		if !same {
 			kept = append(kept, grant)
 		}
 	}
 	record.Grants = kept
+	if !revoke || updated.Repository != "" {
+		record.Grants = append(record.Grants, updated)
+	}
 	return store.save(record)
 }
 
@@ -183,7 +212,7 @@ func (store *Store) load() (permissions, error) {
 		return permissions{}, err
 	}
 	stat, owned := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 || info.Size() > 4096 || !owned || int(stat.Uid) != os.Getuid() {
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 || info.Size() > maxGrantBytes || !owned || int(stat.Uid) != os.Getuid() {
 		return permissions{}, fmt.Errorf("cloud grant record is not private")
 	}
 	file, err := os.Open(store.path)
@@ -191,7 +220,7 @@ func (store *Store) load() (permissions, error) {
 		return permissions{}, err
 	}
 	defer file.Close()
-	decoder := json.NewDecoder(io.LimitReader(file, 4096))
+	decoder := json.NewDecoder(io.LimitReader(file, maxGrantBytes))
 	decoder.DisallowUnknownFields()
 	var record permissions
 	if err := decoder.Decode(&record); err != nil || decoder.Decode(&struct{}{}) != io.EOF || !valid(record) {
@@ -236,17 +265,23 @@ func valid(record permissions) bool {
 	seen := map[string]bool{}
 	for index := range record.Grants {
 		grant := &record.Grants[index]
-		if !ValidProvider(grant.Provider) || seen[grant.Provider] {
+		key := grant.Provider + "\x00" + grant.Repository
+		if !ValidProvider(grant.Provider) || (grant.Repository != "" && !control.ValidID(grant.Repository)) || seen[key] {
 			return false
 		}
-		classes, err := NormalizeClasses(grant.Classes)
-		if err != nil || !SameClasses(classes, grant.Classes) {
-			return false
+		if grant.Repository == "" || len(grant.Classes) > 0 {
+			classes, err := NormalizeClasses(grant.Classes)
+			if err != nil || !SameClasses(classes, grant.Classes) {
+				return false
+			}
+			grant.Classes = classes
 		}
-		grant.Classes = classes
-		seen[grant.Provider] = true
+		seen[key] = true
 	}
 	sort.Slice(record.Grants, func(left, right int) bool {
+		if record.Grants[left].Provider == record.Grants[right].Provider {
+			return record.Grants[left].Repository < record.Grants[right].Repository
+		}
 		return strings.Compare(record.Grants[left].Provider, record.Grants[right].Provider) < 0
 	})
 	return true

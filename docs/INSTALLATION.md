@@ -47,6 +47,15 @@ step described in [CLOUD.md](CLOUD.md). Pass `--noninteractive` and use
 `--set key=value` for unattended setup. Existing installs can change these
 preferences with `zsh-git-good setup --wizard` and the `customize` action.
 
+In an interactive terminal, use Up and Down to move through a menu and Enter
+to select. Type model identifiers, paths, and other free-text answers.
+
+The terminal wizard checks provider prerequisites and reports missing
+credentials or grants before offering a test draft. Run the same check with
+`zsh-git-good setup test-provider`. Add `--generate` to send a disposable
+synthetic change through the selected provider and preview the chosen message
+style. A remote test uses the effective context grant and may use paid tokens.
+
 Build from a checked-out source tree, then use the local installer. It neither
 downloads a model nor edits `.zshrc`:
 

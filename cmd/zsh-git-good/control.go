@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -124,6 +123,63 @@ func controlScope(arguments []string) error {
 	return nil
 }
 
+func repositoryID(cwdFlag string) (string, error) {
+	cwd, err := resolveCWD(cwdFlag)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := gitstate.WithTimeout()
+	defer cancel()
+	state, err := gitstate.RepositoryIdentity(ctx, cwd)
+	if err != nil {
+		return "", err
+	}
+	if state.RepoID == "" {
+		return "", errors.New("a Git repository is required")
+	}
+	return state.RepoID, nil
+}
+
+func repoProvider(arguments []string) error {
+	mode := ""
+	if len(arguments) > 0 && !strings.HasPrefix(arguments[0], "-") {
+		mode, arguments = arguments[0], arguments[1:]
+	}
+	flags, cwd, jsonOutput := commonFlags("control provider")
+	if err := flags.Parse(arguments); err != nil || flags.NArg() != 0 {
+		return errors.New("usage: zsh-git-good control provider [inherit|local|offline] [--cwd directory] [--json]")
+	}
+	id, err := repositoryID(*cwd)
+	if err != nil {
+		return err
+	}
+	path, err := control.Path()
+	if err != nil {
+		return err
+	}
+	var state control.State
+	if mode == "" {
+		state, err = control.Load(path)
+	} else {
+		state, err = control.SetProvider(path, id, mode)
+		if err == nil {
+			notifyControlsChanged()
+		}
+	}
+	if err != nil {
+		return err
+	}
+	mode = state.Providers[id]
+	if mode == "" {
+		mode = "inherit"
+	}
+	if *jsonOutput {
+		return printJSON(map[string]string{"repository_id": id, "provider_mode": mode})
+	}
+	fmt.Println("Repository provider mode:", mode)
+	return nil
+}
+
 func notifyControlsChanged() {
 	_, _ = call(ipc.Request{Version: ipc.Version, Operation: "controls_changed"}, 100*time.Millisecond)
 }
@@ -144,12 +200,20 @@ func controlPrompt(arguments []string, input io.Reader, output, status io.Writer
 	if err != nil {
 		return err
 	}
-	scanner := bufio.NewScanner(input)
+	var prompt wizard
 	if state.RepositoryMode == "" {
-		mode, err := promptChoice(scanner, output, "Enable zsh-git-good suggestions in (1) all Git repositories or (2) ask once per repository [1/2, default 2]: ", map[string]string{
-			"1": control.AllRepositories, "all": control.AllRepositories,
-			"2": control.AskRepositories, "ask": control.AskRepositories, "": control.AskRepositories,
+		prompt = newWizard(input, output)
+		prompt.introduce()
+		mode, handled, err := prompt.terminalChoice("Where should zsh-git-good offer suggestions?", control.AskRepositories, []wizardOption{
+			{value: control.AllRepositories, label: "All Git repositories", alias: "1"},
+			{value: control.AskRepositories, label: "Ask once per repository", alias: "2"},
 		})
+		if !handled {
+			mode, err = promptChoice(prompt, "Enable zsh-git-good suggestions in (1) all Git repositories or (2) ask once per repository [1/2, default 2]: ", map[string]string{
+				"1": control.AllRepositories, "all": control.AllRepositories,
+				"2": control.AskRepositories, "ask": control.AskRepositories, "": control.AskRepositories,
+			})
+		}
 		if err != nil {
 			return err
 		}
@@ -178,9 +242,19 @@ func controlPrompt(arguments []string, input io.Reader, output, status io.Writer
 		return nil
 	}
 	if state.Check(repo.RepoID, time.Now()).Status == "approval_required" {
-		answer, err := promptChoice(scanner, output, fmt.Sprintf("Enable zsh-git-good commit suggestions for %q? [y/N]: ", repo.Root), map[string]string{
-			"y": "yes", "yes": "yes", "n": "no", "no": "no", "": "no",
+		if prompt.reader == nil {
+			prompt = newWizard(input, output)
+		}
+		title := fmt.Sprintf("Enable zsh-git-good commit suggestions for %q?", repo.Root)
+		answer, handled, err := prompt.terminalChoice(title, "no", []wizardOption{
+			{value: "yes", label: "Enable suggestions"},
+			{value: "no", label: "Skip this repository"},
 		})
+		if !handled {
+			answer, err = promptChoice(prompt, title+" [y/N]: ", map[string]string{
+				"y": "yes", "yes": "yes", "n": "no", "no": "no", "": "no",
+			})
+		}
 		if err != nil {
 			return err
 		}
@@ -192,16 +266,17 @@ func controlPrompt(arguments []string, input io.Reader, output, status io.Writer
 	return nil
 }
 
-func promptChoice(scanner *bufio.Scanner, output io.Writer, prompt string, choices map[string]string) (string, error) {
+func promptChoice(wizard wizard, prompt string, choices map[string]string) (string, error) {
 	for {
-		fmt.Fprint(output, prompt)
-		if !scanner.Scan() {
-			if err := scanner.Err(); err != nil {
-				return "", err
-			}
+		fmt.Fprint(wizard.output, prompt)
+		answer, err := wizard.readLine()
+		if err == io.EOF {
 			return "", errors.New("repository choice skipped")
 		}
-		if choice, ok := choices[strings.ToLower(strings.TrimSpace(scanner.Text()))]; ok {
+		if err != nil {
+			return "", err
+		}
+		if choice, ok := choices[strings.ToLower(answer)]; ok {
 			return choice, nil
 		}
 	}

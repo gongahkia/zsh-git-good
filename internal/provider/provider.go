@@ -41,6 +41,8 @@ type Request struct {
 	Authorized func(context.Context) bool
 	// RetryAllowed revalidates the exact staged state before a cloud retry.
 	RetryAllowed func(context.Context) bool
+	// ReportUsage records an attempted model call, even if its draft is unusable.
+	ReportUsage func(Metadata, *TokenUsage)
 }
 
 type Candidate struct {

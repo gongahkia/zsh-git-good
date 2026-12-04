@@ -20,6 +20,8 @@ func setupCommand(arguments []string) error {
 	}
 	if len(arguments) > 0 {
 		switch arguments[0] {
+		case "test-provider":
+			return setupProviderCommand(arguments[1:])
 		case "runtime":
 			return setupRuntime(arguments[1:], os.Stdout)
 		case "install", "upgrade", "wizard", "customize", "repair":
@@ -97,6 +99,7 @@ func setupCommand(arguments []string) error {
 
 func setupHelp() error {
 	fmt.Println(`usage: zsh-git-good setup --wizard
+       zsh-git-good setup test-provider [--generate] [--cwd directory] [--json]
        zsh-git-good setup {install|upgrade|customize|repair} [options]
        zsh-git-good setup runtime {codex|claude-code|opencode} [--model ID]
                          [--executable /path/to/cli] [--native-auth] [--json]

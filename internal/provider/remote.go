@@ -92,6 +92,10 @@ func (backend *Remote) Generate(ctx context.Context, request Request) (Response,
 	if err := authorized(request, ctx); err != nil {
 		return Response{}, err
 	}
+	var tokens *TokenUsage
+	if request.ReportUsage != nil {
+		defer func() { request.ReportUsage(backend.Metadata(), tokens) }()
+	}
 	response, err := backend.client.Do(httpRequest)
 	if err != nil {
 		return Response{}, fmt.Errorf("%s request failed", backend.name)
@@ -100,6 +104,9 @@ func (backend *Remote) Generate(ctx context.Context, request Request) (Response,
 	content, err := io.ReadAll(io.LimitReader(response.Body, MaxResponseBytes+1))
 	if err != nil || len(content) > MaxResponseBytes {
 		return Response{}, fmt.Errorf("invalid bounded provider response")
+	}
+	if request.ReportUsage != nil {
+		tokens = responseTokens(content, backend.name)
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return Response{}, fmt.Errorf("%s response status %d", backend.name, response.StatusCode)

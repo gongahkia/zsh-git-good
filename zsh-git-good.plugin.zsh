@@ -472,8 +472,8 @@ zsh_git_good_unload() {
 ZSH_AUTOSUGGEST_STRATEGY=(git-good "${ZSH_AUTOSUGGEST_STRATEGY[@]}")
 _zsh_git_good_autosuggest_hooks install
 autoload -Uz add-zsh-hook
-add-zsh-hook precmd _zsh_git_good_warn_bindings
 add-zsh-hook precmd _zsh_git_good_observe
+add-zsh-hook precmd _zsh_git_good_warn_bindings
 add-zsh-hook preexec _zsh_git_good_activity_preexec
 _zsh_git_good_bind_cycle
 if [[ -o interactive ]] &&
