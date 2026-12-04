@@ -49,18 +49,19 @@ func (terminal wizardTerminal) size() (rows, columns int) {
 	return rows, columns
 }
 
+func setupBanner(rows, columns int) string {
+	if columns <= 48 || rows < 8 {
+		return "zsh-git-good"
+	}
+	return wizardBanner
+}
+
 func (wizard wizard) introduce() {
 	if wizard.terminal == nil {
 		return
 	}
 	rows, columns := wizard.terminal.size()
-	banner := wizardBanner
-	if columns <= 48 || rows < 8 {
-		banner = "zsh-git-good"
-	}
-	fmt.Fprint(wizard.output, "\x1b[H\x1b[2J", banner, "\n\n")
-	fmt.Fprintln(wizard.output, "↑/↓ to move · Enter to select")
-	fmt.Fprintln(wizard.output)
+	fmt.Fprint(wizard.output, "\x1b[H\x1b[2J", setupBanner(rows, columns), "\n\n↑/↓ to move · Enter to select\n\n")
 }
 
 func (wizard wizard) terminalChoice(prompt, fallback string, options []wizardOption) (value string, handled bool, resultErr error) {
@@ -107,7 +108,9 @@ func (wizard wizard) terminalChoice(prompt, fallback string, options []wizardOpt
 
 	fmt.Fprintln(wizard.output, prompt)
 	fmt.Fprint(wizard.output, "\x1b[?25l")
-	height := min(len(options), rows-2)
+	// Leave room for the banner, help line, heading and cursor.
+	pageRows := rows - strings.Count(setupBanner(rows, cols), "\n") - 6
+	height := min(len(options), max(1, pageRows))
 	selected := slices.IndexFunc(options, func(option wizardOption) bool { return option.value == fallback })
 	selected = max(selected, 0)
 	top := max(0, selected-height+1)

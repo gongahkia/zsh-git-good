@@ -132,6 +132,17 @@ zpty -w dogfood-pty "cd \"$repo\""
 pty_read_until 'Skip this repository'
 zpty -w -n dogfood-pty $'\e[A\r'
 pty_read_until 'zsh-git-good-pty> '
+zpty -w dogfood-pty 'zsh-git-good setup --wizard'
+pty_read_until '  remove'
+zpty -w -n dogfood-pty $'\r'
+pty_read_until 'deterministic-baseline · Offline templates'
+clear_screen=$'\e[H\e[2J'
+[[ $REPLY == *"$clear_screen"*'░▀▀█░█▀▀░█░█'*'Provider'* && ${REPLY##*"$clear_screen"} != *'Setup action'* ]] || {
+  print -u2 -- 'selecting Install did not open a fresh Provider page below the banner'
+  exit 1
+}
+zpty -w -n dogfood-pty $'\x03'
+pty_read_until 'zsh-git-good-pty> '
 zpty -w dogfood-pty '[[ ${_ZSH_GIT_GOOD_SPINNER_ENABLED:-0} == 1 ]] && print -r -- __"SPINNER_HOOK_READY"__'
 pty_read_until '__SPINNER_HOOK_READY__'
 zpty -w dogfood-pty "capture_buffer() { print -r -- \"\$BUFFER\" > \"$root/accepted\"; }; zle -N capture_buffer; bindkey -e; bindkey '^Y' capture_buffer"

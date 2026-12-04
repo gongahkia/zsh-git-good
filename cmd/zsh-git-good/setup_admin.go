@@ -135,7 +135,6 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 		}
 	}
 	if firstInstall {
-		wizard.introduce()
 		explicitProvider := false
 		for key := range values {
 			if strings.HasPrefix(key, "provider.") {

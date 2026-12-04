@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,13 +42,20 @@ func (wizard wizard) readLine() (string, error) {
 }
 
 func (wizard wizard) ask(prompt, fallback string, choices []string) (string, error) {
-	if wizard.terminal != nil && len(choices) != 0 {
-		options := make([]wizardOption, 0, len(choices))
-		for _, choice := range choices {
-			options = append(options, wizardOption{value: choice, label: choice})
-		}
-		if value, handled, err := wizard.terminalChoice(prompt, fallback, options); handled {
-			return value, err
+	options := make([]wizardOption, 0, len(choices))
+	for _, choice := range choices {
+		options = append(options, wizardOption{value: choice, label: choice})
+	}
+	return wizard.askOptions(prompt, fallback, options)
+}
+
+func (wizard wizard) askOptions(prompt, fallback string, options []wizardOption) (string, error) {
+	if value, handled, err := wizard.terminalChoice(prompt, fallback, options); handled {
+		return value, err
+	}
+	if slices.ContainsFunc(options, func(option wizardOption) bool { return option.label != option.value }) {
+		for _, option := range options {
+			fmt.Fprintln(wizard.output, " ", option.label)
 		}
 	}
 	for {
@@ -62,25 +70,36 @@ func (wizard wizard) ask(prompt, fallback string, choices []string) (string, err
 		if answer == "" {
 			answer = fallback
 		}
-		if len(choices) == 0 {
+		if len(options) == 0 {
 			return answer, nil
 		}
-		for _, choice := range choices {
-			if answer == choice {
+		for _, option := range options {
+			if answer == option.value {
 				return answer, nil
 			}
+		}
+		choices := make([]string, 0, len(options))
+		for _, option := range options {
+			choices = append(choices, option.value)
 		}
 		fmt.Fprintln(wizard.output, "Choose:", strings.Join(choices, ", "))
 	}
 }
 
 func (wizard wizard) providerPreferences(settings config.Settings, values preferenceFlags, full bool) (string, error) {
-	fmt.Fprintln(wizard.output, "Choose how to generate commit suggestions")
-	fmt.Fprintln(wizard.output, "  Local model      auto (discover Ollama), ollama (choose a model)")
-	fmt.Fprintln(wizard.output, "  Installed agent  codex, claude-code, opencode")
-	fmt.Fprintln(wizard.output, "  API key          openai, anthropic, openai-compatible")
-	fmt.Fprintln(wizard.output, "  Offline          deterministic, deterministic-baseline")
-	provider, err := wizard.ask("Provider", settings.Provider, []string{"auto", "ollama", "opencode", "codex", "claude-code", "openai", "anthropic", "openai-compatible", "deterministic", "deterministic-baseline"})
+	wizard.introduce()
+	provider, err := wizard.askOptions("Provider", settings.Provider, []wizardOption{
+		{value: "auto", label: "auto · Detect a local Ollama model"},
+		{value: "ollama", label: "ollama · Choose a local model"},
+		{value: "opencode", label: "opencode · Installed CLI"},
+		{value: "codex", label: "codex · Installed CLI"},
+		{value: "claude-code", label: "claude-code · Installed CLI"},
+		{value: "openai", label: "openai · API key"},
+		{value: "anthropic", label: "anthropic · API key"},
+		{value: "openai-compatible", label: "openai-compatible · Custom API endpoint"},
+		{value: "deterministic", label: "deterministic · Offline drafts"},
+		{value: "deterministic-baseline", label: "deterministic-baseline · Offline templates"},
+	})
 	if err != nil {
 		return "", err
 	}
@@ -174,6 +193,7 @@ func (wizard wizard) providerPreferences(settings config.Settings, values prefer
 }
 
 func (wizard wizard) rattlePreference(settings config.Settings, values preferenceFlags) error {
+	wizard.introduce()
 	choices := config.RattleOptions()
 	rattle, err := wizard.ask("Loading rattle", settings.Rattle, choices)
 	if err == nil {
@@ -185,17 +205,18 @@ func (wizard wizard) rattlePreference(settings config.Settings, values preferenc
 func (wizard wizard) messagePreferences(settings config.Settings, values preferenceFlags) error {
 	convention, explicit := values["commit.convention"]
 	if !explicit {
-		fmt.Fprintln(wizard.output, "Choose a commit message format")
-		fmt.Fprintln(wizard.output, "  conventional  fix(parser): handle empty input")
-		fmt.Fprintln(wizard.output, "  type-only     fix: handle empty input")
-		fmt.Fprintln(wizard.output, "  plain         Handle empty input")
-		fmt.Fprintln(wizard.output, "  match         Follow the style of each repository's recent commits")
+		wizard.introduce()
 		var err error
 		fallback := settings.MessageConvention
 		if settings.MatchRepositoryStyle {
 			fallback = "match"
 		}
-		convention, err = wizard.ask("Commit message format", fallback, append(config.ConventionOptions(), "match"))
+		convention, err = wizard.askOptions("Commit message format", fallback, []wizardOption{
+			{value: config.ConventionConventional, label: "conventional · fix(parser): handle empty input"},
+			{value: config.ConventionTypeOnly, label: "type-only · fix: handle empty input"},
+			{value: config.ConventionPlain, label: "plain · Handle empty input"},
+			{value: "match", label: "match · Follow the repository's recent commits"},
+		})
 		if err != nil {
 			return err
 		}
@@ -249,6 +270,7 @@ func (wizard wizard) preferences(settings config.Settings, values preferenceFlag
 	if err := wizard.messagePreferences(settings, values); err != nil {
 		return err
 	}
+	wizard.introduce()
 	questions := []struct {
 		prompt, key, fallback string
 		choices               []string
