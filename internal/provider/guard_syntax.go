@@ -7,7 +7,9 @@ import (
 	"time"
 )
 
-const guardReadTimeout = 150 * time.Millisecond
+// Verification may read several blobs through Git in a background job.
+// The parent generation deadline also applies.
+const guardReadTimeout = time.Second
 
 var (
 	goTestFunction      = regexp.MustCompile(`^func Test[A-Za-z0-9_]*\(([A-Za-z_]\w*) \*testing\.T\) \{$`)

@@ -83,6 +83,8 @@ func (server *Server) diagnose(cwd string) ipc.Reply {
 
 func DiagnosticAction(status string) string {
 	switch status {
+	case "approval_required":
+		return "Answer the repository prompt in Zsh or run zsh-git-good enable --repo."
 	case "disabled", "snoozed":
 		return "Run zsh-git-good control status --repo, then enable the disabled scope or wait for its snooze to expire."
 	case "controls_invalid":

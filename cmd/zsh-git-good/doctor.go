@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -331,16 +330,9 @@ func doctorCommand(arguments []string) error {
 			} else {
 				add("cloud_consent", "pass", "Explicit "+settings.Provider+" context grant exists", "")
 			}
-			if settings.Provider == "codex" || settings.Provider == "claude-code" || settings.Provider == "opencode" {
-				executable := settings.ProviderExecutable
-				if executable == "" {
-					executable = settings.Provider
-				}
-				if executable == "claude-code" {
-					executable = "claude"
-				}
-				if _, err := exec.LookPath(executable); err != nil {
-					add("provider", level, "Harness executable is unavailable", "Install the CLI separately or configure provider.executable; doctor does not install or launch it.")
+			if config.HarnessCommand(settings.Provider) != "" {
+				if _, err := provider.HarnessExecutable(settings); err != nil {
+					add("provider", level, err.Error(), "Install the CLI separately or configure provider.executable; doctor does not install or launch it.")
 				} else {
 					add("provider", "pass", "Harness executable found; existing login is checked only during authorized generation", "")
 				}

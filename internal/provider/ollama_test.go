@@ -196,7 +196,7 @@ func TestOllamaChecksStagedDefaultClaims(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"done": true, "done_reason": "stop", "response": string(draft)})
 	}))
 	defer runtime.Close()
-	model, err := NewOllama(runtime.URL, "test-model", time.Second)
+	model, err := NewOllama(runtime.URL, "test-model", 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,6 +246,18 @@ func TestOllamaChecksStagedDefaultClaims(t *testing.T) {
 			t.Fatalf("rejected %q: %#v, %v", test.message, response, err)
 		}
 	}
+	t.Run("verification deadline prevents generation", func(t *testing.T) {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		response, err := model.Generate(ctx, request)
+		var failure *GenerationError
+		if !errors.As(err, &failure) || failure.Kind != "timeout" || len(response.Candidates) != 0 {
+			t.Fatalf("generation after verification timed out: %#v, %v", response, err)
+		}
+	})
 }
 
 func TestStructuredCandidateAllowsSafeSentenceCapitalization(t *testing.T) {

@@ -9,6 +9,40 @@ import (
 	"time"
 )
 
+func TestAskModeRemembersDecisionsAndKeepsApprovalAfterSnooze(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data", "controls.json")
+	allowed := strings.Repeat("a", 64)
+	denied := strings.Repeat("b", 64)
+	state, err := SetRepositoryMode(path, AskRepositories, true)
+	if err != nil || state.Check(allowed, time.Now()).Status != "approval_required" {
+		t.Fatalf("initial mode: %+v %v", state, err)
+	}
+	if state, err := SetRepositoryMode(path, AllRepositories, true); err != nil || state.RepositoryMode != AskRepositories {
+		t.Fatalf("another shell overwrote the saved choice: %+v %v", state, err)
+	}
+	if _, err := DecideRepository(path, allowed, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecideRepository(path, denied, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecideRepository(path, denied, true); err != nil {
+		t.Fatal(err)
+	}
+	state, err = Set(path, allowed, "snooze", time.Minute)
+	if err != nil || state.Check(allowed, time.Now()).Status != "snoozed" || state.Check(allowed, time.Now().Add(2*time.Minute)).Status != "enabled" {
+		t.Fatalf("approved repository lost its approval after snooze: %+v %v", state, err)
+	}
+	decision, err := Check(path, denied)
+	if err != nil || decision.Status != "disabled" {
+		t.Fatalf("decline was not retained: %+v %v", decision, err)
+	}
+	state, err = SetRepositoryMode(path, AllRepositories, false)
+	if err != nil || state.Check(strings.Repeat("c", 64), time.Now()).Status != "enabled" {
+		t.Fatalf("all mode still requires approval: %+v %v", state, err)
+	}
+}
+
 func TestGlobalAndRepositoryRulesWithSnoozeExpiry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data", "controls.json")
 	id := strings.Repeat("a", 64)

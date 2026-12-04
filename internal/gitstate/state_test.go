@@ -177,6 +177,25 @@ func TestSnapshotNoStagedAndOutsideRepository(t *testing.T) {
 	}
 }
 
+func TestSnapshotUnbornEmptyTreeChecksIndexEntries(t *testing.T) {
+	for _, format := range []string{"sha1", "sha256"} {
+		t.Run(format, func(t *testing.T) {
+			repository := t.TempDir()
+			gitRun(t, repository, "init", "-q", "-b", "main", "--object-format="+format)
+			empty := snapshot(t, repository)
+			if empty.Availability != NoStaged {
+				t.Fatalf("empty index availability = %s", empty.Availability)
+			}
+			write(t, repository, "file.txt", "uncommitted\n")
+			gitRun(t, repository, "add", "--intent-to-add", "file.txt")
+			intent := snapshot(t, repository)
+			if intent.Availability != Ready || intent.IndexTree != empty.IndexTree {
+				t.Fatalf("intent-to-add state = %+v, empty tree = %s", intent, empty.IndexTree)
+			}
+		})
+	}
+}
+
 func TestSnapshotSupportsConcurrentReaders(t *testing.T) {
 	repository := newRepository(t, false)
 	write(t, repository, "file.txt", "staged\n")

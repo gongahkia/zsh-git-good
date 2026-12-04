@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const PluginContract = "3"
+const PluginContract = "4"
 
 type boundedBuffer struct {
 	data  bytes.Buffer

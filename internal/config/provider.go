@@ -17,8 +17,11 @@ func ValidProvider(name string) bool {
 }
 
 func validateProvider(settings Settings) error {
-	if settings.ProviderExecutable != "" && ((settings.Provider != "codex" && settings.Provider != "claude-code" && settings.Provider != "opencode") || !filepath.IsAbs(settings.ProviderExecutable) || strings.ContainsAny(settings.ProviderExecutable, "\x00\r\n")) {
+	if settings.ProviderExecutable != "" && (HarnessCommand(settings.Provider) == "" || !filepath.IsAbs(settings.ProviderExecutable) || strings.ContainsAny(settings.ProviderExecutable, "\x00\r\n")) {
 		return fmt.Errorf("provider.executable must be an absolute harness executable path")
+	}
+	if settings.OpenCodeNativeAuth && settings.Provider != "opencode" {
+		return fmt.Errorf("provider.opencode_native_auth requires opencode")
 	}
 	switch settings.ReasoningEffort {
 	case "lowest", "none", "minimal", "low":
@@ -40,4 +43,16 @@ func validateProvider(settings Settings) error {
 		return fmt.Errorf("provider.model for opencode must be provider/model, for example opencode/big-pickle")
 	}
 	return nil
+}
+
+// HarnessCommand returns the native executable name for a CLI provider.
+func HarnessCommand(name string) string {
+	switch name {
+	case "claude-code":
+		return "claude"
+	case "codex", "opencode":
+		return name
+	default:
+		return ""
+	}
 }

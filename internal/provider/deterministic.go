@@ -38,7 +38,8 @@ func (deterministic Deterministic) Generate(ctx context.Context, request Request
 		guard := guardCandidate(ctx, request)
 		var facts []Candidate
 		if len(guard.EvidenceIDs) == 0 {
-			for _, fact := range behaviorFacts(ctx, request) {
+			verified, _ := behaviorFacts(ctx, request)
+			for _, fact := range verified {
 				facts = append(facts, fact.Candidate)
 			}
 		}

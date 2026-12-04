@@ -60,12 +60,22 @@ func (wizard wizard) preferences(settings config.Settings, values preferenceFlag
 	}
 	if provider != settings.Provider {
 		values["provider.api_key_env"], values["provider.executable"] = "", ""
+		if settings.OpenCodeNativeAuth {
+			values["provider.opencode_native_auth"] = "false"
+		}
 	}
 	if provider == "auto" && settings.Provider != "auto" && settings.Provider != "ollama" {
 		values["provider.model"] = ""
 	}
 	if provider != "auto" && provider != "deterministic" && provider != "deterministic-baseline" {
-		model, err := wizard.ask("Model identifier (already installed for Ollama)", settings.ProviderModel, nil)
+		prompt, defaultModel := "Model identifier (already installed for Ollama)", settings.ProviderModel
+		if provider == "codex" || provider == "claude-code" {
+			prompt = "Model identifier (blank uses the CLI default)"
+			if provider != settings.Provider {
+				defaultModel = ""
+			}
+		}
+		model, err := wizard.ask(prompt, defaultModel, nil)
 		if err != nil {
 			return err
 		}

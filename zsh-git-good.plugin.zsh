@@ -12,7 +12,7 @@ if (( ${+_ZSH_GIT_GOOD_LOADED} )); then
   return 0
 fi
 typeset -g _ZSH_GIT_GOOD_LOADED=1
-typeset -g ZSH_GIT_GOOD_PLUGIN_CONTRACT=3
+typeset -g ZSH_GIT_GOOD_PLUGIN_CONTRACT=4
 
 typeset -g ZSH_GIT_GOOD_CYCLE=${ZSH_GIT_GOOD_CYCLE:-0}
 if (( ! ${+ZSH_GIT_GOOD_CYCLE_KEYBINDING} )); then
@@ -37,6 +37,7 @@ _zsh_git_good_maybe_commit() {
 _zsh_autosuggest_strategy_git-good() {
   emulate -L zsh
   [[ ${ZSH_GIT_GOOD_DISABLED:-0} == 1 ]] && return 0
+  [[ ${_ZSH_GIT_GOOD_SCOPE_REQUIRED:-0} == 1 && ${_ZSH_GIT_GOOD_SCOPE_PWD:-} != "$PWD" ]] && return 0
   _zsh_git_good_maybe_commit "$1" || return 0
   local -a arguments
   arguments=(suggest --cwd "$PWD" --buffer "$1" --cycle "${ZSH_GIT_GOOD_CYCLE:-0}")
@@ -142,6 +143,10 @@ _zsh_git_good_activity_emit() {
 _zsh_git_good_activity_preexec() {
   emulate -L zsh
   [[ ${ZSH_GIT_GOOD_DISABLED:-0} == 1 ]] && return 0
+  case "$1" in
+    (zsh-git-good\ control\ *|command\ zsh-git-good\ control\ *|zsh-git-good\ enable*|command\ zsh-git-good\ enable*)
+      unset _ZSH_GIT_GOOD_SCOPE_PWD ;;
+  esac
   local class
   class="$(_zsh_git_good_activity_classify "$1")"
   [[ -n $class ]] || return 0
@@ -199,6 +204,15 @@ _zsh_git_good_observe() {
   if [[ ${ZSH_GIT_GOOD_DISABLED:-0} == 1 ]]; then
     unset ZSH_GIT_GOOD_ACTIVITY_CLASS ZSH_GIT_GOOD_ACTIVITY_STARTED ZSH_GIT_GOOD_ACTIVITY_GIT_COMMIT ZSH_GIT_GOOD_LEARNING_COMMIT
     return 0
+  fi
+  if [[ -o interactive && -t 0 && -t 2 ]]; then
+    typeset -g _ZSH_GIT_GOOD_SCOPE_REQUIRED=1
+  fi
+  if [[ ${_ZSH_GIT_GOOD_SCOPE_REQUIRED:-0} == 1 && ${_ZSH_GIT_GOOD_SCOPE_PWD:-} != "$PWD" ]]; then
+    local scope
+    scope="$(command zsh-git-good control prompt --cwd "$PWD" </dev/tty)" || return 0
+    [[ $scope == ready ]] || return 0
+    typeset -g _ZSH_GIT_GOOD_SCOPE_PWD="$PWD"
   fi
   _zsh_git_good_activity_finish "$exit_status"
   _zsh_git_good_activity_git_state
@@ -263,6 +277,7 @@ zsh_git_good_unload() {
   fi
   _zsh_git_good_autosuggest_hooks remove
   unset _ZSH_GIT_GOOD_LOADED _ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS _ZSH_GIT_GOOD_CYCLE_KEY ZSH_GIT_GOOD_PLUGIN_CONTRACT _ZSH_GIT_GOOD_RENDERED
+  unset _ZSH_GIT_GOOD_SCOPE_REQUIRED _ZSH_GIT_GOOD_SCOPE_PWD
   zle -D zsh-git-good-cycle 2>/dev/null
   unset ZSH_GIT_GOOD_ACTIVITY_CLASS ZSH_GIT_GOOD_ACTIVITY_STARTED ZSH_GIT_GOOD_ACTIVITY_GIT_COMMIT ZSH_GIT_GOOD_LEARNING_COMMIT
   unfunction _zsh_git_good_maybe_commit _zsh_autosuggest_strategy_git-good _zsh_git_good_activity_classify _zsh_git_good_activity_emit _zsh_git_good_activity_preexec _zsh_git_good_learning_prepare _zsh_git_good_learning_commit _zsh_git_good_activity_finish _zsh_git_good_activity_git_state _zsh_git_good_observe _zsh_git_good_commit_context _zsh_git_good_cycle_widget _zsh_git_good_bind_cycle

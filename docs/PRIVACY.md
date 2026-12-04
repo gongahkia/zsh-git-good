@@ -61,18 +61,18 @@ cache records before rendering.
 Harness prompts arrive on standard input in a private temporary working directory.
 Codex uses ephemeral sessions and ignores user/project configuration; Claude Code
 uses safe/restricted mode and disables session persistence. OpenCode 2 uses a
-standalone process, an in-memory database, and a tool-denying temporary config.
-Authentication remains in each CLI's native store so login refresh is not copied
-into a second store. Those CLIs, their managed settings, auth storage, transports,
+standalone process, a tool-denying temporary config, and an in-memory database
+by default. Opting into `provider.opencode_native_auth` uses the existing
+OpenCode database and retains archived prompts and responses there. The CLIs
+handle credentials and login refresh. Their managed settings, auth storage, transports,
 and provider-side data policies remain separate trust boundaries. Harness grants
 are checked before launch, periodically during execution, and before output is
-accepted; the adapter cannot inspect every internal HTTP retry. Live authenticated
-harness behavior and provider-side retention are unverified.
+accepted; the adapter cannot inspect every internal HTTP retry.
 
 OpenCode documents that Big Pickle free-period data may be used to improve the
 model and that free-tier chat models require OpenCode. See its
 [model and privacy policy](https://opencode.ai/docs/console/models/#privacy).
-No live credential or provider inference request was used for these adapter tests.
+Automated adapter tests use fixtures for credentials and inference.
 See [CLOUD.md](CLOUD.md) and [PROVIDERS.md](PROVIDERS.md).
 
 `compose` writes a user-visible owner-only temporary message file only after an

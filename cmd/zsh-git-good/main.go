@@ -68,10 +68,17 @@ func run(arguments []string) error {
 	case "enable", "disable", "snooze":
 		return controlCommand(arguments[0], arguments[1:])
 	case "control":
-		if len(arguments) < 2 || arguments[1] != "status" {
-			return errors.New("usage: zsh-git-good control status [--repo] [--cwd directory] [--json]")
+		if len(arguments) >= 2 {
+			switch arguments[1] {
+			case "status":
+				return controlCommand("status", arguments[2:])
+			case "scope":
+				return controlScope(arguments[2:])
+			case "prompt":
+				return controlPrompt(arguments[2:], os.Stdin, os.Stderr, os.Stdout)
+			}
 		}
-		return controlCommand("status", arguments[2:])
+		return errors.New("usage: zsh-git-good control status [--repo] [--cwd directory] [--json] or control scope {all|ask}")
 	case "feedback":
 		return feedbackCommand(arguments[1:])
 	case "fingerprint":

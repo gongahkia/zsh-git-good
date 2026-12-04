@@ -27,7 +27,11 @@ const (
 	GeneratorVersion = "v7-change-evidence-provider-" + config.ProviderPromptVersion + "-context-" + ContextVersion + "-grounding-" + GroundingVersion + "-policy-" + PolicyVersion
 )
 
-const maxIndexBytes = 64 * 1024 * 1024
+const (
+	maxIndexBytes   = 64 * 1024 * 1024
+	emptySHA1Tree   = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+	emptySHA256Tree = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+)
 
 type Availability string
 
@@ -55,32 +59,48 @@ type State struct {
 
 func (s State) Scope() string { return s.RepoID + ":" + s.WorktreeID }
 
-// Snapshot uses Git plumbing rather than timestamps. write-tree describes the
-// exact index while symbolic-ref keeps distinct unborn branches distinct.
-func Snapshot(ctx context.Context, cwd string) (State, error) {
+// repositoryIdentity resolves scope without inspecting the index or HEAD.
+func repositoryIdentity(ctx context.Context, cwd string) (State, string, error) {
 	paths, err := git(ctx, cwd, "rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--git-dir")
 	if err != nil {
-		return State{Availability: OutsideRepo, Reason: "outside a Git worktree"}, nil
+		return State{Availability: OutsideRepo, Reason: "outside a Git worktree"}, "", ctx.Err()
 	}
 	pathParts := strings.Split(paths, "\n")
 	if len(pathParts) != 3 {
-		return State{}, fmt.Errorf("unexpected Git worktree identity output")
+		return State{}, "", fmt.Errorf("unexpected Git worktree identity output")
 	}
 	root := pathParts[0]
 	root, err = canonical(root)
 	if err != nil {
-		return State{}, err
+		return State{}, "", err
 	}
 	commonDir, gitDir := pathParts[1], pathParts[2]
 	commonDir, err = canonical(commonDir)
 	if err != nil {
-		return State{}, err
+		return State{}, "", err
 	}
 	gitDir, err = canonical(gitDir)
 	if err != nil {
-		return State{}, err
+		return State{}, "", err
 	}
-	state := State{Availability: Ready, Root: root, RepoID: digest(commonDir), WorktreeID: digest(gitDir)}
+	return State{Availability: Ready, Root: root, RepoID: digest(commonDir), WorktreeID: digest(gitDir)}, gitDir, nil
+}
+
+// RepositoryIdentity resolves the repository and worktree scope without
+// requiring staged changes or a readable index.
+func RepositoryIdentity(ctx context.Context, cwd string) (State, error) {
+	state, _, err := repositoryIdentity(ctx, cwd)
+	return state, err
+}
+
+// Snapshot uses Git plumbing rather than timestamps. write-tree describes the
+// exact index while symbolic-ref keeps distinct unborn branches distinct.
+func Snapshot(ctx context.Context, cwd string) (State, error) {
+	state, gitDir, err := repositoryIdentity(ctx, cwd)
+	if err != nil || state.Availability != Ready {
+		return state, err
+	}
+	root := state.Root
 
 	headOutput, err := git(ctx, cwd, "rev-parse", "HEAD", "HEAD^{tree}")
 	headExists := err == nil
@@ -117,7 +137,9 @@ func Snapshot(ctx context.Context, cwd string) (State, error) {
 		state.Availability, state.Reason = NoStaged, "no staged changes"
 		return state, nil
 	}
-	if !headExists {
+	if !headExists && (tree == emptySHA1Tree || tree == emptySHA256Tree) {
+		// A nonempty tree proves there are staged entries. An empty tree may
+		// still have intent-to-add entries, which ls-files distinguishes.
 		entries, err := git(ctx, cwd, "ls-files", "--cached", "--stage")
 		if err != nil {
 			return State{}, fmt.Errorf("inspect unborn index: %w", err)

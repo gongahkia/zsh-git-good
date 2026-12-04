@@ -171,7 +171,14 @@ func (ollama *Ollama) Generate(ctx context.Context, request Request) (Response, 
 	if patch == "" {
 		patch = request.StagedPatch
 	}
-	text, included, verified := compactDraftEvidence(ctx, request, evidence, patch)
+	facts, err := behaviorFacts(ctx, request)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return Response{}, &GenerationError{Kind: "timeout", Cause: err}
+		}
+		return Response{}, err
+	}
+	text, included, verified := compactDraftEvidence(evidence, patch, facts)
 	if len(included) == 0 {
 		return Response{}, fmt.Errorf("no bounded staged evidence for Ollama")
 	}
@@ -260,8 +267,7 @@ func (ollama *Ollama) Generate(ctx context.Context, request Request) (Response, 
 	return response, nil
 }
 
-func compactDraftEvidence(ctx context.Context, request Request, evidence []repoctx.Evidence, patch string) (string, []repoctx.Evidence, *behaviorFact) {
-	facts := behaviorFacts(ctx, request)
+func compactDraftEvidence(evidence []repoctx.Evidence, patch string, facts []behaviorFact) (string, []repoctx.Evidence, *behaviorFact) {
 	if len(facts) == 1 {
 		fact := facts[0]
 		// Reserve space for the verified fact and its evidence number.

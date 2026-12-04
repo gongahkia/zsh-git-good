@@ -164,45 +164,36 @@ func PrepareForEvaluation(ctx context.Context, settings config.Settings, cwd, ca
 	if reply.Status != "pending" && reply.Status != "ready" {
 		return Record{}, fmt.Errorf("evaluation observation %s: %s", reply.Status, reply.Error)
 	}
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		stateContext, cancel := gitstate.WithTimeout()
-		state, err := gitstate.Snapshot(stateContext, cwd)
-		cancel()
-		if err != nil {
-			return Record{}, fmt.Errorf("snapshot evaluation state: %w", err)
+	// This private server has one observation. Wait for its worker, then
+	// recheck the current staged index through the normal lookup path.
+	server.jobsDone.Wait()
+	if err := ctx.Err(); err != nil {
+		return Record{}, err
+	}
+	stateContext, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	state, err := gitstate.Snapshot(stateContext, cwd)
+	if err != nil {
+		return Record{}, fmt.Errorf("snapshot evaluation state: %w", err)
+	}
+	if state.Availability != gitstate.Ready {
+		return Record{}, fmt.Errorf("evaluation staged state is %s", state.Availability)
+	}
+	lookup := server.lookup(ipc.Request{Version: ipc.Version, Operation: "lookup", Fingerprint: state.Fingerprint, Repository: state.RepoID, Worktree: state.WorktreeID})
+	switch lookup.Status {
+	case "ready":
+		var record Record
+		if err := json.Unmarshal(lookup.Payload, &record); err != nil {
+			return Record{}, fmt.Errorf("decode evaluation record: %w", err)
 		}
-		if state.Availability != gitstate.Ready {
-			return Record{}, fmt.Errorf("evaluation staged state is %s", state.Availability)
+		return record, nil
+	case "pending":
+		if failure := server.failure(state.Fingerprint); failure != "" {
+			return Record{}, fmt.Errorf("evaluation generation failed: %s", failure)
 		}
-		lookup := server.lookup(ipc.Request{Version: ipc.Version, Operation: "lookup", Fingerprint: state.Fingerprint, Repository: state.RepoID, Worktree: state.WorktreeID})
-		if lookup.Status == "ready" {
-			var record Record
-			if err := json.Unmarshal(lookup.Payload, &record); err != nil {
-				return Record{}, fmt.Errorf("decode evaluation record: %w", err)
-			}
-			if !server.pending(state.Fingerprint) {
-				return record, nil
-			}
-		}
-		if lookup.Status != "pending" && lookup.Status != "ready" {
-			return Record{}, fmt.Errorf("evaluation lookup %s: %s", lookup.Status, lookup.Error)
-		}
-		if !server.pending(state.Fingerprint) {
-			if lookup.Status == "ready" {
-				continue
-			}
-			if failure := server.failure(state.Fingerprint); failure != "" {
-				return Record{}, fmt.Errorf("evaluation generation failed: %s", failure)
-			}
-			return Record{}, errors.New("evaluation generation completed without an eligible candidate")
-		}
-		select {
-		case <-ctx.Done():
-			return Record{}, ctx.Err()
-		case <-ticker.C:
-		}
+		return Record{}, errors.New("evaluation generation completed without an eligible candidate")
+	default:
+		return Record{}, fmt.Errorf("evaluation lookup %s: %s", lookup.Status, lookup.Error)
 	}
 }
 
@@ -340,14 +331,18 @@ func (server *Server) serve(listener net.Listener) error {
 
 func (server *Server) handle(connection net.Conn) {
 	defer connection.Close()
-	_ = connection.SetDeadline(time.Now().Add(2 * time.Second))
+	_ = connection.SetReadDeadline(time.Now().Add(2 * time.Second))
+	send := func(reply ipc.Reply) {
+		_ = connection.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_ = ipc.WriteReply(connection, reply)
+	}
 	request, err := ipc.ReadRequest(io.LimitReader(connection, ipc.MaxRequestBytes+4))
 	if err != nil {
-		_ = ipc.WriteReply(connection, ipc.Reply{Version: ipc.Version, Status: "malformed", Error: err.Error()})
+		send(ipc.Reply{Version: ipc.Version, Status: "malformed", Error: err.Error()})
 		return
 	}
 	if request.Version != ipc.Version {
-		_ = ipc.WriteReply(connection, ipc.Reply{Version: ipc.Version, Status: "incompatible", Error: "incompatible IPC version"})
+		send(ipc.Reply{Version: ipc.Version, Status: "incompatible", Error: "incompatible IPC version"})
 		return
 	}
 	server.mu.Lock()
@@ -392,7 +387,7 @@ func (server *Server) handle(connection net.Conn) {
 	default:
 		reply = ipc.Reply{Version: ipc.Version, Status: "malformed", Error: "unsupported operation"}
 	}
-	_ = ipc.WriteReply(connection, reply)
+	send(reply)
 }
 
 func (server *Server) observe(cwd string) ipc.Reply {
@@ -413,7 +408,9 @@ func (server *Server) observeWithContext(parent context.Context, cwd string, ref
 			return server.noteObserve(ipc.Reply{Version: ipc.Version, Status: "error", Error: err.Error()})
 		}
 	}
-	snapshotContext, cancel := context.WithTimeout(parent, 2*time.Second)
+	// Observations run off the typing path and may arrive together from
+	// several shells. Exact lookup and acceptance have their own deadlines.
+	snapshotContext, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	state, err := gitstate.Snapshot(snapshotContext, cwd)
 	if err != nil {
@@ -836,7 +833,7 @@ func (server *Server) cloudAllowed(provenance CloudProvenance) bool {
 }
 
 func (server *Server) cloudStateCurrent(ctx context.Context, cwd string, expected gitstate.State) bool {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || server.controlReply(expected.RepoID) != nil {
 		return false
 	}
 	checkContext, cancel := gitstate.WithTimeout()
@@ -997,6 +994,9 @@ func (server *Server) ingestActivity(request ipc.Request) ipc.Reply {
 	if request.Event.Repository != state.RepoID || request.Event.Worktree != state.WorktreeID {
 		return ipc.Reply{Version: ipc.Version, Status: "rejected", Error: "event scope does not match working directory"}
 	}
+	if decision := server.controlReply(state.RepoID); decision != nil {
+		return ipc.Reply{Version: ipc.Version, Status: "rejected", Error: decision.Status}
+	}
 	decision := server.activity.Ingest(*request.Event)
 	payload, _ := json.Marshal(decision)
 	status := "rejected"
@@ -1035,6 +1035,9 @@ func (server *Server) observeActivityGit(cwd string, commit bool) ipc.Reply {
 	if reply != nil {
 		return *reply
 	}
+	if decision := server.controlReply(state.RepoID); decision != nil {
+		return ipc.Reply{Version: ipc.Version, Status: "rejected", Error: decision.Status}
+	}
 	if state.Head == "" || state.IndexTree == "" {
 		return ipc.Reply{Version: ipc.Version, Status: string(state.Availability), Error: "Git state is unavailable"}
 	}
@@ -1055,6 +1058,9 @@ func (server *Server) prepareLearning(cwd string) ipc.Reply {
 	state, reply := activityScope(cwd)
 	if reply != nil {
 		return *reply
+	}
+	if server.controlReply(state.RepoID) != nil {
+		return ipc.Reply{Version: ipc.Version, Status: "ignored"}
 	}
 	profile, found := server.learningProfile(state.RepoID)
 	if !found || !profile.Enabled {
@@ -1096,7 +1102,7 @@ func (server *Server) commitLearning(cwd string) ipc.Reply {
 	prepared, found := server.prepared[state.WorktreeID]
 	delete(server.prepared, state.WorktreeID)
 	server.learningMu.Unlock()
-	if !found || prepared.repository != state.RepoID || prepared.worktree != state.WorktreeID || prepared.head == state.Head {
+	if !found || prepared.repository != state.RepoID || prepared.worktree != state.WorktreeID || prepared.head == state.Head || server.controlReply(state.RepoID) != nil {
 		return ipc.Reply{Version: ipc.Version, Status: "ignored"}
 	}
 	profile, profileFound := server.learningProfile(state.RepoID)

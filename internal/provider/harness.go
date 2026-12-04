@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,15 +19,32 @@ import (
 
 type Harness struct{ settings config.Settings }
 
+var errHarnessOutputLimit = errors.New("harness output limit exceeded")
+
 func NewHarness(settings config.Settings) (*Harness, error) {
-	switch settings.Provider {
-	case "codex", "claude-code", "opencode":
+	if config.HarnessCommand(settings.Provider) != "" {
 		return &Harness{settings: settings}, nil
 	}
 	return nil, fmt.Errorf("unsupported harness")
 }
 
+func HarnessExecutable(settings config.Settings) (string, error) {
+	name := settings.ProviderExecutable
+	if name == "" {
+		name = config.HarnessCommand(settings.Provider)
+	}
+	executable, err := exec.LookPath(name)
+	if err != nil || !filepath.IsAbs(executable) {
+		return "", fmt.Errorf("%s executable is unavailable; install the CLI separately or set provider.executable", settings.Provider)
+	}
+	return executable, nil
+}
+
 func (backend *Harness) Metadata() Metadata {
+	model := backend.settings.ProviderModel
+	if model == "" {
+		model = "cli-default"
+	}
 	effort := "low"
 	if backend.settings.Provider == "opencode" {
 		effort = openAIEffort(filepath.Base(backend.settings.ProviderModel), backend.settings.ReasoningEffort)
@@ -39,7 +57,7 @@ func (backend *Harness) Metadata() Metadata {
 	}
 	if backend.settings.Provider == "codex" {
 		effort = openAIEffort(backend.settings.ProviderModel, backend.settings.ReasoningEffort)
-		if effort == "" {
+		if backend.settings.ProviderModel == "" && effort == "" {
 			effort = "low"
 		}
 	}
@@ -47,7 +65,11 @@ func (backend *Harness) Metadata() Metadata {
 	if backend.settings.Provider == "codex" {
 		tools = "restricted-read-only"
 	}
-	return Metadata{Name: backend.settings.Provider, Model: backend.settings.ProviderModel, Runtime: "cli-" + backend.settings.Provider, Quantization: "provider_managed", PromptVersion: config.ProviderPromptVersion, Settings: map[string]string{"reasoning_effort": effort, "tools": tools, "session": "isolated-temporary"}}
+	session := "isolated-temporary"
+	if backend.settings.OpenCodeNativeAuth {
+		session = "native-db-archived"
+	}
+	return Metadata{Name: backend.settings.Provider, Model: model, Runtime: "cli-" + backend.settings.Provider, Quantization: "provider_managed", PromptVersion: config.ProviderPromptVersion, Settings: map[string]string{"reasoning_effort": effort, "tools": tools, "session": session}}
 }
 
 func (backend *Harness) Generate(ctx context.Context, request Request) (Response, error) {
@@ -68,16 +90,9 @@ func (backend *Harness) Generate(ctx context.Context, request Request) (Response
 	if err != nil {
 		return Response{}, err
 	}
-	name := backend.settings.Provider
-	if name == "claude-code" {
-		name = "claude"
-	}
-	if backend.settings.ProviderExecutable != "" {
-		name = backend.settings.ProviderExecutable
-	}
-	executable, err := exec.LookPath(name)
-	if err != nil || !filepath.IsAbs(executable) {
-		return Response{}, fmt.Errorf("%s executable is unavailable; install the CLI separately or set provider.executable", backend.settings.Provider)
+	executable, err := HarnessExecutable(backend.settings)
+	if err != nil {
+		return Response{}, err
 	}
 	schema, err := json.Marshal(responseSchema())
 	if err != nil {
@@ -90,10 +105,12 @@ func (backend *Harness) Generate(ctx context.Context, request Request) (Response
 	if err := authorized(request, ctx); err != nil {
 		return Response{}, err
 	}
-	command := exec.CommandContext(ctx, executable, args...)
+	runContext, abort := context.WithCancelCause(ctx)
+	defer abort(nil)
+	command := exec.CommandContext(runContext, executable, args...)
 	command.Dir, command.Env = root, environment
 	command.Stdin = strings.NewReader(generationInstructions + "\nSchema: " + string(schema) + "\n" + request.Context)
-	output := &boundedProcessOutput{limit: 256 * 1024}
+	output := &boundedProcessOutput{limit: 256 * 1024, cancel: abort}
 	command.Stdout, command.Stderr = output, io.Discard
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
@@ -103,51 +120,81 @@ func (backend *Harness) Generate(ctx context.Context, request Request) (Response
 	}
 	finished := make(chan error, 1)
 	go func() { finished <- command.Wait() }()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
+	grantCheck := time.NewTicker(100 * time.Millisecond)
+	defer grantCheck.Stop()
+	// Proving the exact staged state runs Git plumbing. The daemon also
+	// cancels immediately when an observe supersedes this job.
+	stateCheck := time.NewTicker(time.Second)
+	defer stateCheck.Stop()
 	for {
 		select {
 		case err := <-finished:
+			if cause := context.Cause(runContext); cause != nil {
+				return Response{}, cause
+			}
 			if err != nil {
-				return Response{}, fmt.Errorf("%s failed, timed out, or exceeded output limits", backend.settings.Provider)
+				return Response{}, fmt.Errorf("%s exited unsuccessfully", backend.settings.Provider)
 			}
 			if err := authorized(request, ctx); err != nil {
 				return Response{}, err
 			}
-			return backend.decode(output.Bytes())
-		case <-ticker.C:
+			return backend.decode(output.buffer.Bytes())
+		case <-grantCheck.C:
+			if err := checkAuthorization(request, ctx); err != nil {
+				cancel()
+				<-finished
+				return Response{}, err
+			}
+		case <-stateCheck.C:
 			if err := authorized(request, ctx); err != nil {
 				cancel()
 				<-finished
 				return Response{}, err
 			}
+		case <-runContext.Done():
+			<-finished
+			return Response{}, context.Cause(runContext)
 		}
 	}
 }
 
 func (backend *Harness) arguments(root, schema string) ([]string, error) {
 	model := backend.settings.ProviderModel
+	var modelArgs []string
+	if model != "" {
+		modelArgs = []string{"--model", model}
+	}
 	switch backend.settings.Provider {
 	case "codex":
 		path := filepath.Join(root, "schema.json")
 		if err := os.WriteFile(path, []byte(schema), 0o600); err != nil {
 			return nil, err
 		}
-		args := []string{"exec", "--model", model, "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"}
-		for _, feature := range []string{"shell_tool", "apps", "plugins", "multi_agent", "shell_snapshot", "view_image", "js_repl", "code_mode", "browser_use", "computer_use", "image_generation", "memories", "memory_tool", "hooks", "codex_hooks", "tool_search", "request_permissions"} {
+		args := append([]string{"exec"}, modelArgs...)
+		args = append(args, "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only")
+		for _, feature := range []string{"shell_tool", "apps", "plugins", "multi_agent", "shell_snapshot", "view_image", "js_repl", "code_mode", "browser_use", "computer_use", "image_generation", "memories", "hooks", "tool_search", "exec_permission_approvals", "unbounded_connection_retries"} {
 			args = append(args, "--disable", feature)
 		}
-		return append(args, "-c", "project_doc_max_bytes=0", "-c", "features.skip_host_skill_discovery=true", "-c", `approval_policy="never"`, "-c", `web_search="disabled"`, "-c", `model_providers.openai.request_max_retries=0`, "-c", `model_reasoning_effort="`+backend.Metadata().Settings["reasoning_effort"]+`"`, "--output-schema", path, "--color", "never", "-"), nil
+		if effort := backend.Metadata().Settings["reasoning_effort"]; effort != "" {
+			args = append(args, "-c", `model_reasoning_effort="`+effort+`"`)
+		}
+		return append(args, "-c", "project_doc_max_bytes=0", "-c", "features.skip_host_skill_discovery=true", "-c", `approval_policy="never"`, "-c", `web_search="disabled"`, "--output-schema", path, "--color", "never", "-"), nil
 	case "claude-code":
 		// structured output uses an internal return tool; deny MCP without removing it.
-		return []string{"--print", "--model", model, "--effort", "low", "--safe-mode", "--restricted", "--tools", "", "--disallowedTools", "mcp__*", "--disable-slash-commands", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--no-session-persistence", "--max-turns", "2", "--output-format", "json", "--json-schema", schema}, nil
+		args := append([]string{"--print"}, modelArgs...)
+		return append(args, "--effort", "low", "--safe-mode", "--restricted", "--tools", "", "--disallowedTools", "mcp__*", "--disable-slash-commands", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--no-session-persistence", "--max-turns", "2", "--output-format", "json", "--json-schema", schema), nil
 	case "opencode":
+		providerID, _, _ := strings.Cut(model, "/")
 		if effort := backend.Metadata().Settings["reasoning_effort"]; effort != "model-default-no-advertised-control" {
 			model += "#" + effort
 		}
 		deny := []map[string]string{{"action": "*", "resource": "*", "effect": "deny"}}
-		policies := []map[string]string{}
-		for _, action := range []string{"tool.use", "mcp.use", "skill.use", "plugin.use", "integration.connect", "integration.use", "websearch.use"} {
+		// integration.use also governs whether OpenCode can reach the model.
+		policies := []map[string]string{
+			{"action": "provider.use", "resource": "*", "effect": "deny"},
+			{"action": "provider.use", "resource": providerID, "effect": "allow"},
+		}
+		for _, action := range []string{"tool.use", "mcp.use", "skill.use", "plugin.use", "integration.connect", "websearch.use"} {
 			policies = append(policies, map[string]string{"action": action, "resource": "*", "effect": "deny"})
 		}
 		content, err := json.Marshal(map[string]any{"update": "disable", "share": "disabled", "snapshots": false, "permissions": deny, "policies": policies, "agents": map[string]any{"zsh-git-good": map[string]any{"mode": "primary", "system": generationInstructions, "steps": 1, "permissions": deny}, "title": map[string]bool{"disabled": true}, "summary": map[string]bool{"disabled": true}, "compaction": map[string]bool{"disabled": true}}})
@@ -195,6 +242,10 @@ func (backend *Harness) environment(root string) ([]string, error) {
 	}
 	for key, directory := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache", "XDG_RUNTIME_DIR": "run", "TMPDIR": "tmp"} {
 		path := filepath.Join(root, directory)
+		if key == "XDG_DATA_HOME" && backend.settings.OpenCodeNativeAuth {
+			environment = append(environment, key+"="+data)
+			continue
+		}
 		if err := os.MkdirAll(path, 0o700); err != nil {
 			return nil, fmt.Errorf("create isolated harness directory")
 		}
@@ -208,12 +259,13 @@ func (backend *Harness) environment(root string) ([]string, error) {
 	case "claude-code":
 		environment = append(environment, "CLAUDE_CONFIG_DIR="+claudeHome)
 	case "opencode":
-		for i, entry := range environment {
-			if strings.HasPrefix(entry, "XDG_DATA_HOME=") {
-				environment[i] = "XDG_DATA_HOME=" + data
+		if backend.settings.OpenCodeNativeAuth {
+			if db := os.Getenv("OPENCODE_DB"); db != "" {
+				environment = append(environment, "OPENCODE_DB="+db)
 			}
+		} else {
+			environment = append(environment, "OPENCODE_DB=:memory:")
 		}
-		environment = append(environment, "OPENCODE_DB=:memory:")
 	}
 	return append(environment, "MISE_AUTO_INSTALL=false", "MISE_NOT_FOUND_AUTO_INSTALL=false", "DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"), nil
 }
@@ -263,13 +315,15 @@ func (backend *Harness) decode(output []byte) (Response, error) {
 }
 
 type boundedProcessOutput struct {
-	bytes.Buffer
-	limit int
+	buffer bytes.Buffer
+	limit  int
+	cancel context.CancelCauseFunc
 }
 
 func (output *boundedProcessOutput) Write(value []byte) (int, error) {
-	if len(value) > output.limit-output.Len() {
-		return 0, fmt.Errorf("harness output limit exceeded")
+	if len(value) > output.limit-output.buffer.Len() {
+		output.cancel(errHarnessOutputLimit)
+		return 0, errHarnessOutputLimit
 	}
-	return output.Buffer.Write(value)
+	return output.buffer.Write(value)
 }

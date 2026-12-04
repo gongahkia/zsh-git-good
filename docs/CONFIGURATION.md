@@ -19,13 +19,14 @@ max_age = "168h"                  # positive duration, at most 8760h
 
 [provider]
 name = "auto"                     # auto, ollama, openai, anthropic, openai-compatible, codex, claude-code, opencode
-# model = "qwen2.5-coder:0.5b"    # required for explicitly selected model providers
+# model = "qwen2.5-coder:0.5b"    # Codex and Claude Code use their CLI default when omitted
 timeout = "8s"                    # 1s through 1m
 fallback = "deterministic"        # deterministic or none, for every model provider
 reasoning_effort = "lowest"       # lowest, none, minimal, low; model-specific support
 # base_url = "https://host.example/v1" # required only for openai-compatible
 # api_key_env = "OPENAI_API_KEY"       # environment variable name, never the key
 # executable = "/absolute/path/to/codex" # optional native harness executable
+# opencode_native_auth = true          # use OpenCode 2's existing DB; retains archived sessions
 
 [ollama]
 context_tokens = 4096            # 1024 through 32768

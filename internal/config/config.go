@@ -43,6 +43,7 @@ type Settings struct {
 	ProviderKeyEnv      string        `config:"provider.api_key_env"`
 	ReasoningEffort     string        `config:"provider.reasoning_effort"`
 	ProviderExecutable  string        `config:"provider.executable"`
+	OpenCodeNativeAuth  bool          `config:"provider.opencode_native_auth"`
 	OllamaContextTokens int           `config:"ollama.context_tokens"`
 	OllamaOutputTokens  int           `config:"ollama.output_tokens"`
 	OllamaThreads       int           `config:"ollama.threads"`
@@ -266,10 +267,16 @@ func Parse(content []byte, path string) (settings Settings, resultErr error) {
 			*target = unquote(value)
 		}
 	}
+	if value, ok := values["provider.opencode_native_auth"]; ok {
+		if value != "true" && value != "false" {
+			return Settings{}, fmt.Errorf("provider.opencode_native_auth must be true or false")
+		}
+		settings.OpenCodeNativeAuth = value == "true"
+	}
 	if err := validateProvider(settings); err != nil {
 		return Settings{}, err
 	}
-	if settings.Provider != "auto" && settings.Provider != "deterministic" && settings.Provider != "deterministic-baseline" && settings.ProviderModel == "" {
+	if settings.Provider != "auto" && settings.Provider != "deterministic" && settings.Provider != "deterministic-baseline" && settings.Provider != "codex" && settings.Provider != "claude-code" && settings.ProviderModel == "" {
 		return Settings{}, fmt.Errorf("invalid config %s: provider.model is required for %s", path, settings.Provider)
 	}
 	if value, ok := values["grounding.ambiguity"]; ok {

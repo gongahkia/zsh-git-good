@@ -15,12 +15,19 @@ func privateHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-func authorized(request Request, ctx context.Context) error {
+func checkAuthorization(request Request, ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if request.Authorized == nil || !request.Authorized(ctx) {
 		return errCloudUnauthorized
+	}
+	return nil
+}
+
+func authorized(request Request, ctx context.Context) error {
+	if err := checkAuthorization(request, ctx); err != nil {
+		return err
 	}
 	if request.RetryAllowed == nil || !request.RetryAllowed(ctx) {
 		return fmt.Errorf("cloud transmission is no longer current for the staged state")

@@ -62,9 +62,9 @@ func (fact behaviorFact) evidenceText() string {
 
 // behaviorFacts checks statements against the staged tree and its parent.
 // Missing, redacted, or ambiguous evidence leaves the path summary available.
-func behaviorFacts(ctx context.Context, request Request) []behaviorFact {
+func behaviorFacts(ctx context.Context, request Request) ([]behaviorFact, error) {
 	if request.Head == "" || request.IndexTree == "" || request.StagedPatch == "" {
-		return nil
+		return nil, nil
 	}
 	patches := make(map[string][]repoctx.Hunk)
 	for _, hunk := range repoctx.Hunks(request.StagedPatch) {
@@ -114,9 +114,9 @@ func behaviorFacts(ctx context.Context, request Request) []behaviorFact {
 		}
 	}
 	if ctx.Err() != nil {
-		return nil
+		return nil, ctx.Err()
 	}
-	return facts
+	return facts, nil
 }
 
 func inspectBehaviorHunks(hunks []repoctx.Hunk, extension string) ([]defaultChange, map[int]string) {

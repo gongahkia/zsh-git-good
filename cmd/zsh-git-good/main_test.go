@@ -62,47 +62,23 @@ func TestVersionCommandReportsEmbeddedBuildMetadata(t *testing.T) {
 
 func TestExplainCommandReportsGroundingForPreparedCandidate(t *testing.T) {
 	repository := t.TempDir()
-	runtimeDirectory, cacheDirectory := filepath.Join(t.TempDir(), "runtime"), filepath.Join(t.TempDir(), "cache")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("ZSH_GIT_GOOD_RUNTIME_DIR", runtimeDirectory)
-	t.Setenv("ZSH_GIT_GOOD_CACHE_DIR", cacheDirectory)
-	t.Setenv("ZSH_GIT_GOOD_DATA_DIR", filepath.Join(t.TempDir(), "data"))
 	commandGit(t, repository, "init", "-q", "-b", "main")
 	if err := os.WriteFile(filepath.Join(repository, "parser_test.go"), []byte("package parser\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	commandGit(t, repository, "add", "parser_test.go")
-	serverContext, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- daemon.Serve(serverContext, deterministicTestSettings(), repository) }()
-	defer func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Error(err)
-			}
-		case <-time.After(time.Second):
-			t.Error("daemon did not stop")
-		}
-	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		output, err := captureCommandOutput(func() error {
-			return run([]string{"explain", "--cwd", repository, "--json"})
-		})
-		if err == nil {
-			var report map[string]any
-			if json.Unmarshal([]byte(output), &report) == nil {
-				if candidates, ok := report["candidates"].([]any); ok && len(candidates) > 0 && report["policy"] != nil && report["learning"] != nil {
-					return
-				}
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
+	startTestDaemon(t, repository)
+	output, err := captureCommandOutput(func() error {
+		return run([]string{"explain", "--cwd", repository, "--json"})
+	})
+	var report struct {
+		Candidates []json.RawMessage
+		Policy     *json.RawMessage
+		Learning   *json.RawMessage
 	}
-	t.Fatal("explain did not return grounding diagnostics for a prepared candidate")
+	if err != nil || json.Unmarshal([]byte(output), &report) != nil || len(report.Candidates) == 0 || report.Policy == nil || report.Learning == nil {
+		t.Fatalf("explain did not return grounding diagnostics: %s (%v)", output, err)
+	}
 }
 
 func TestPermissionsCommandsPersistOnlyTheActivityGrant(t *testing.T) {
@@ -178,8 +154,7 @@ func TestComposeEditsGroundedBodyWithoutCommitting(t *testing.T) {
 		t.Fatal(err)
 	}
 	commandGit(t, repository, "add", "parser_test.go")
-	stop := startComposeDaemon(t, repository)
-	defer stop()
+	startTestDaemon(t, repository)
 	editor := filepath.Join(t.TempDir(), "editor")
 	if err := os.WriteFile(editor, []byte("#!/bin/sh\nprintf '\\nUser-authored rationale.\\n' >> \"$1\"\n"), 0o700); err != nil {
 		t.Fatal(err)
@@ -215,8 +190,7 @@ func TestComposeRejectsStagedStateChangedInEditor(t *testing.T) {
 		t.Fatal(err)
 	}
 	commandGit(t, repository, "add", "parser_test.go")
-	stop := startComposeDaemon(t, repository)
-	defer stop()
+	startTestDaemon(t, repository)
 	editor := filepath.Join(t.TempDir(), "editor")
 	if err := os.WriteFile(editor, []byte("#!/bin/sh\nprintf 'stale\\n' > \"$COMPOSE_REPOSITORY/stale.go\"\ngit -C \"$COMPOSE_REPOSITORY\" add stale.go\n"), 0o700); err != nil {
 		t.Fatal(err)
@@ -245,8 +219,7 @@ func TestComposeSuppliesRequiredBodyWithoutNormalSuggestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	commandGit(t, repository, "add", "parser_test.go")
-	stop := startComposeDaemon(t, repository)
-	defer stop()
+	startTestDaemon(t, repository)
 	output, err := captureCommandOutput(func() error {
 		return run([]string{"suggest", "--cwd", repository, "--buffer", "git commit -m ", "--json", "--no-start"})
 	})
@@ -414,35 +387,41 @@ func learningRepository(t *testing.T) string {
 	return repository
 }
 
-func startComposeDaemon(t *testing.T, repository string) func() {
+func startTestDaemon(t *testing.T, repository string) {
 	t.Helper()
 	t.Setenv("ZSH_GIT_GOOD_RUNTIME_DIR", filepath.Join(t.TempDir(), "runtime"))
 	t.Setenv("ZSH_GIT_GOOD_CACHE_DIR", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("ZSH_GIT_GOOD_DATA_DIR", filepath.Join(t.TempDir(), "data"))
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	snapshotContext, cancelSnapshot := gitstate.WithTimeout()
+	state, err := gitstate.Snapshot(snapshotContext, repository)
+	cancelSnapshot()
+	if err != nil || state.Availability != gitstate.Ready {
+		t.Fatalf("could not snapshot the fixture: %s (%v)", state.Availability, err)
+	}
 	serverContext, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- daemon.Serve(serverContext, deterministicTestSettings(), repository) }()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := captureCommandOutput(func() error { return run([]string{"candidates", "--cwd", repository, "--json"}) }); err == nil {
-			return func() {
-				cancel()
-				select {
-				case err := <-done:
-					if err != nil {
-						t.Error(err)
-					}
-				case <-time.After(time.Second):
-					t.Error("compose daemon did not stop")
-				}
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
 			}
+		case <-time.After(3 * time.Second):
+			t.Error("daemon did not stop")
 		}
-		time.Sleep(10 * time.Millisecond)
+	})
+	request := ipc.Request{Version: ipc.Version, Operation: "lookup", Fingerprint: state.Fingerprint, Repository: state.RepoID, Worktree: state.WorktreeID}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if reply, err := call(request, 100*time.Millisecond); err == nil && reply.Status == "ready" {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
-	cancel()
-	t.Fatal("compose daemon did not prepare candidates")
-	return func() {}
+	t.Fatalf("daemon did not prepare candidates: %+v", repositoryDiagnostic(repository, ""))
 }
 
 func composeHead(t *testing.T, repository string) string {
@@ -492,8 +471,7 @@ func TestRepositoryStatusExplainsPrefixesWithoutGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	commandGit(t, repository, "add", ".")
-	stop := startComposeDaemon(t, repository)
-	defer stop()
+	startTestDaemon(t, repository)
 	for _, item := range []struct{ buffer, status string }{{"git commit -m ", "ready"}, {"git commit -m nonexistent-prefix", "constrained_no_match"}, {"git merge", "unsupported_command"}} {
 		output, err := captureCommandOutput(func() error { return run([]string{"status", "--cwd", repository, "--buffer", item.buffer, "--json"}) })
 		if err != nil {

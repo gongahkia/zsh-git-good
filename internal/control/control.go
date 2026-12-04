@@ -19,15 +19,22 @@ import (
 
 const MaxRepositories = 128
 
+const (
+	AllRepositories = "all"
+	AskRepositories = "ask"
+)
+
 type Rule struct {
 	Disabled bool      `json:"disabled,omitempty"`
+	Enabled  bool      `json:"enabled,omitempty"`
 	Until    time.Time `json:"snoozed_until,omitempty"`
 }
 
 type State struct {
-	Schema       int             `json:"schema"`
-	Global       Rule            `json:"global"`
-	Repositories map[string]Rule `json:"repositories"`
+	Schema         int             `json:"schema"`
+	RepositoryMode string          `json:"repository_mode,omitempty"`
+	Global         Rule            `json:"global"`
+	Repositories   map[string]Rule `json:"repositories"`
 }
 
 type Decision struct {
@@ -69,6 +76,9 @@ func Decode(data []byte) (State, error) {
 	if state.Schema != 1 || len(state.Repositories) > MaxRepositories || decoder.Decode(new(any)) != io.EOF {
 		return state, errors.New("unsupported or oversized control state")
 	}
+	if state.RepositoryMode != "" && state.RepositoryMode != AllRepositories && state.RepositoryMode != AskRepositories {
+		return state, errors.New("unsupported repository mode")
+	}
 	if state.Repositories == nil {
 		state.Repositories = map[string]Rule{}
 	}
@@ -107,6 +117,9 @@ func (state State) Check(repository string, now time.Time) Decision {
 			return Decision{Status: "snoozed", Scope: item.name, Until: item.rule.Until}
 		}
 	}
+	if repository != "" && state.RepositoryMode == AskRepositories && !state.Repositories[repository].Enabled {
+		return Decision{Status: "approval_required", Scope: "repository"}
+	}
 	return Decision{Status: "enabled"}
 }
 
@@ -119,14 +132,40 @@ func Check(path, repository string) (Decision, error) {
 }
 
 func Set(path, repository, operation string, duration time.Duration) (State, error) {
-	var result State
-	if repository != "" && !ValidID(repository) {
-		return result, errors.New("invalid repository identity")
+	return setRule(path, repository, operation, duration, false)
+}
+
+func SetRepositoryMode(path, mode string, firstChoice bool) (State, error) {
+	if mode != AllRepositories && mode != AskRepositories {
+		return State{}, errors.New("repository mode must be all or ask")
 	}
-	err := edit.UpdatePrivate(path, func(data []byte) ([]byte, error) {
-		state, err := Decode(data)
-		if err != nil {
-			return nil, err
+	return update(path, func(state *State) error {
+		if !firstChoice || state.RepositoryMode == "" {
+			state.RepositoryMode = mode
+		}
+		return nil
+	})
+}
+
+func DecideRepository(path, repository string, enabled bool) (State, error) {
+	if repository == "" {
+		return State{}, errors.New("missing repository identity")
+	}
+	operation := "disable"
+	if enabled {
+		operation = "enable"
+	}
+	return setRule(path, repository, operation, 0, true)
+}
+
+func setRule(path, repository, operation string, duration time.Duration, firstChoice bool) (State, error) {
+	if repository != "" && !ValidID(repository) {
+		return State{}, errors.New("invalid repository identity")
+	}
+	return update(path, func(state *State) error {
+		now := time.Now()
+		if firstChoice && state.Check(repository, now).Status != "approval_required" {
+			return nil
 		}
 		rule := state.Global
 		if repository != "" {
@@ -134,32 +173,46 @@ func Set(path, repository, operation string, duration time.Duration) (State, err
 		}
 		switch operation {
 		case "enable":
-			rule = Rule{}
+			rule = Rule{Enabled: repository != "" && state.RepositoryMode == AskRepositories}
 		case "disable":
 			rule = Rule{Disabled: true}
 		case "snooze":
 			if duration <= 0 || duration > 24*time.Hour {
-				return nil, errors.New("snooze duration must be positive and at most 24h")
+				return errors.New("snooze duration must be positive and at most 24h")
 			}
-			rule.Until = time.Now().UTC().Add(duration)
+			rule.Until = now.UTC().Add(duration)
 		default:
-			return nil, errors.New("unsupported control operation")
+			return errors.New("unsupported control operation")
 		}
 		if repository == "" {
 			state.Global = rule
-		} else if operation == "enable" {
+		} else if operation == "enable" && !rule.Enabled {
 			delete(state.Repositories, repository)
 		} else {
 			// Expired one-off snoozes should not consume repository slots.
 			for id, item := range state.Repositories {
-				if !item.Disabled && !time.Now().Before(item.Until) {
+				if !item.Disabled && !item.Enabled && !now.Before(item.Until) {
 					delete(state.Repositories, id)
 				}
 			}
 			if _, exists := state.Repositories[repository]; !exists && len(state.Repositories) >= MaxRepositories {
-				return nil, errors.New("repository control limit reached; enable an unused repository first")
+				return errors.New("repository control limit reached")
 			}
 			state.Repositories[repository] = rule
+		}
+		return nil
+	})
+}
+
+func update(path string, change func(*State) error) (State, error) {
+	var result State
+	err := edit.UpdatePrivate(path, func(data []byte) ([]byte, error) {
+		state, err := Decode(data)
+		if err != nil {
+			return nil, err
+		}
+		if err := change(&state); err != nil {
+			return nil, err
 		}
 		result = state
 		return json.Marshal(state)

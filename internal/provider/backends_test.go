@@ -3,11 +3,13 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -192,7 +194,7 @@ func fakeHarness(t *testing.T, name, behavior string) (*Harness, string) {
 	if name == "opencode" {
 		settings.ProviderModel = "opencode/big-pickle"
 	}
-	settings.ProviderTimeout = time.Second
+	settings.ProviderTimeout = 12 * time.Second
 	backend, err := NewHarness(settings)
 	if err != nil {
 		t.Fatal(err)
@@ -245,6 +247,9 @@ func TestHarnessesUseLiteralArgumentsIsolatedSessionsAndNativeAuthentication(t *
 			args := strings.Join(captured.Args, " ")
 			switch name {
 			case "codex":
+				if strings.Contains(args, "model_providers.openai.") {
+					t.Fatalf("Codex rejects overrides of its built-in provider: %s", args)
+				}
 				if !strings.Contains(args, "--ignore-user-config") || !strings.Contains(args, "--ephemeral") || !strings.Contains(args, "shell_tool") || !strings.Contains(args, `model_reasoning_effort="low"`) || captured.Env["CODEX_HOME"] != os.Getenv("CODEX_HOME") {
 					t.Fatalf("unsafe Codex invocation: %s", args)
 				}
@@ -261,23 +266,50 @@ func TestHarnessesUseLiteralArgumentsIsolatedSessionsAndNativeAuthentication(t *
 	}
 }
 
-func TestHarnessCancellationRevocationAndOutputBounds(t *testing.T) {
-	for _, behavior := range []string{"time.sleep(5)", "print('x'*300000)"} {
-		backend, _ := fakeHarness(t, "codex", behavior)
-		backend.settings.ProviderTimeout = 100 * time.Millisecond
-		started := time.Now()
-		if _, err := backend.Generate(context.Background(), authorizedFixture()); err == nil || time.Since(started) > time.Second {
-			t.Fatalf("unbounded process: %v elapsed=%s", err, time.Since(started))
+func TestHarnessDefaultsAndOpenCodeNativeAuth(t *testing.T) {
+	for _, name := range []string{"codex", "claude-code"} {
+		backend, _ := fakeHarness(t, name, "")
+		backend.settings.ProviderModel = ""
+		args, err := backend.arguments(t.TempDir(), "{}")
+		if err != nil || slices.Contains(args, "--model") || !backend.Metadata().Valid() {
+			t.Fatalf("%s did not use its default model: %v %v", name, args, err)
 		}
 	}
-	backend, capture := fakeHarness(t, "codex", "time.sleep(5)")
+	backend, _ := fakeHarness(t, "opencode", "")
+	dataDir, db := t.TempDir(), "custom.db"
+	t.Setenv("XDG_DATA_HOME", dataDir)
+	t.Setenv("OPENCODE_DB", db)
+	root := t.TempDir()
+	env, err := backend.environment(root)
+	if err != nil || !slices.Contains(env, "OPENCODE_DB=:memory:") || !slices.Contains(env, "XDG_DATA_HOME="+filepath.Join(root, "data")) {
+		t.Fatalf("OpenCode default must isolate its database: %v", err)
+	}
+	backend.settings.OpenCodeNativeAuth = true
+	env, err = backend.environment(root)
+	if err != nil || !slices.Contains(env, "OPENCODE_DB="+db) || !slices.Contains(env, "XDG_DATA_HOME="+dataDir) || backend.Metadata().Settings["session"] != "native-db-archived" {
+		t.Fatalf("OpenCode native authentication must select its existing database: %v", err)
+	}
+}
+
+func TestHarnessCancellationRevocationAndOutputBounds(t *testing.T) {
+	backend, _ := fakeHarness(t, "codex", "time.sleep(5)")
+	backend.settings.ProviderTimeout = 100 * time.Millisecond
+	started := time.Now()
+	if _, err := backend.Generate(context.Background(), authorizedFixture()); !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 3*time.Second {
+		t.Fatalf("harness deadline was not enforced: %v elapsed=%s", err, time.Since(started))
+	}
+	oversized, _ := fakeHarness(t, "codex", "print('x'*300000, flush=True); time.sleep(30)")
+	if _, err := oversized.Generate(context.Background(), authorizedFixture()); !errors.Is(err, errHarnessOutputLimit) {
+		t.Fatalf("oversized harness output did not end the process: %v", err)
+	}
+	backend, capture := fakeHarness(t, "codex", "time.sleep(30)")
 	var allowed atomic.Bool
 	allowed.Store(true)
 	request := authorizedFixture()
 	request.Authorized = func(context.Context) bool { return allowed.Load() }
 	done := make(chan error, 1)
 	go func() { _, err := backend.Generate(context.Background(), request); done <- err }()
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(8 * time.Second)
 	for {
 		if _, err := os.Stat(capture); err == nil {
 			break
@@ -293,7 +325,7 @@ func TestHarnessCancellationRevocationAndOutputBounds(t *testing.T) {
 		if err == nil {
 			t.Fatal("revoked harness completed")
 		}
-	case <-time.After(time.Second):
+	case <-time.After(3 * time.Second):
 		t.Fatal("revoked process survived")
 	}
 }

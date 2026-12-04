@@ -62,14 +62,36 @@ comparisons and witnesses leave the ordinary suggestions in place.
 | `openai-compatible` | Explicit HTTPS Chat Completions base URL; named key environment variable | Model-specific `reasoning_effort` for recognized model IDs |
 | `codex` | Installed Codex CLI and native saved login or `CODEX_API_KEY`/`OPENAI_API_KEY` | Model-specific CLI reasoning effort |
 | `claude-code` | Installed Claude Code and native authentication | `--effort low` |
-| `opencode` | Installed OpenCode 2 CLI and native authentication | Mapped model variant; no invented variant for Big Pickle |
+| `opencode` | Installed OpenCode 2 CLI with environment credentials or opt-in saved login | Mapped model variant |
 
 All remote APIs and harnesses require their own explicit context grant. Existing
 OpenAI consent cannot authorize Anthropic, compatible APIs, or another CLI.
 Keys are read from the environment after authorization, never stored in TOML.
 `provider.api_key_env` changes the variable name for API providers only.
 When exporting a new key, restart an existing daemon so it inherits the new
-process environment. The CLIs manage their native credential stores and refresh.
+process environment.
+
+## Use an installed CLI
+
+```zsh
+zsh-git-good setup runtime codex
+zsh-git-good cloud preview --provider codex --cwd . --json
+zsh-git-good cloud grant codex --classes staged_diff,repository_context --confirm
+```
+
+`setup runtime` saves the installed executable path. Use `--executable /absolute/path/to/cli`
+to specify it yourself. Codex and Claude Code use their CLI default model
+unless you pass `--model`. Use `claude-code` in place of `codex` in all three
+commands to select Claude Code.
+
+For OpenCode 2, list available model IDs with `opencode models`, then select
+one with `zsh-git-good setup runtime opencode --model provider/model`. Use
+`opencode` for the grant and preview commands. The default in-memory session
+supports environment keys for OpenCode, OpenAI, and Anthropic. Add
+`--native-auth` to the setup command to reuse accounts saved with
+`opencode auth login`. OpenCode stores the resulting archived prompts and
+responses in its normal SQLite database. Inspect them with
+`opencode session list`. [OpenCode credential storage](https://opencode.ai/docs/cli/providers/#storage)
 
 ## Configuration examples
 
@@ -117,9 +139,10 @@ An installed harness:
 
 ```toml
 [provider]
-name = "opencode" # or codex or claude-code
-model = "opencode/big-pickle" # choose that CLI's model ID
+name = "codex" # or claude-code or opencode
+# model = "provider/model" # select an available model ID for OpenCode
 # executable = "/absolute/path/to/native-cli"
+# opencode_native_auth = true # opt in to the OpenCode database and archived sessions
 timeout = "30s"
 fallback = "deterministic"
 reasoning_effort = "lowest"
@@ -128,9 +151,9 @@ reasoning_effort = "lowest"
 Then review and grant only the intended context classes:
 
 ```zsh
-zsh-git-good cloud preview --provider opencode --cwd . --json
-zsh-git-good cloud grant opencode --classes staged_diff,repository_context --confirm
-zsh-git-good cloud revoke opencode
+zsh-git-good cloud preview --provider codex --cwd . --json
+zsh-git-good cloud grant codex --classes staged_diff,repository_context --confirm
+zsh-git-good cloud revoke codex
 ```
 
 Use `openai`, `anthropic`, `openai-compatible`, `codex`, or `claude-code`
@@ -169,10 +192,12 @@ group. Output still passes strict candidate parsing, grounding and policy.
 Codex uses `exec`, an ephemeral session, ignored user configuration/rules,
 disabled command/app/plugin features, and a read-only sandbox. Claude Code uses
 print mode, safe/restricted settings, disabled tools/MCP/skills, a two-turn cap for the internal structured-output return,
-low effort, and no session persistence. OpenCode 2 uses a standalone process,
-an in-memory database, a temporary config with denied tools/integrations, and
-no session sharing. Credentials remain in the CLI's original native store;
-the adapter does not copy or parse OAuth tokens. Those stores, managed settings,
+low effort, and no session persistence. OpenCode 2 uses a standalone process
+and a temporary config that limits inference to the selected provider and
+denies tools and new integration connections. Its default
+in-memory database can be replaced by the native database with
+`provider.opencode_native_auth`. The adapter leaves OAuth handling to the CLIs.
+Those stores, managed settings,
 CLI telemetry/data handling and transport retries remain CLI trust boundaries.
 
 Use current CLIs supporting the flags above; old versions may reject them and
@@ -180,7 +205,7 @@ fall back. `provider.executable` can point directly at a native binary when a
 PATH launcher would install or update tools. Doctor checks executable presence
 without launching it or testing a live login. CLI flags and the OpenCode 2
 configuration were checked against current official documentation and installed
-help, but authenticated generation has not been exercised. References:
+help. References:
 [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode),
 [Claude Code CLI](https://code.claude.com/docs/en/cli-reference),
 [OpenCode CLI](https://opencode.ai/docs/cli/),
@@ -195,9 +220,9 @@ native-auth paths, temporary cleanup and grant revocation. Daemon tests cover
 model-first publication, withheld/failed-model fallback with local provenance,
 and fallback invalidation on grant changes. The normal regression suite pins
 its fixtures to the deterministic control so it cannot discover real models.
-No live cloud request or authenticated CLI inference was used; account access,
-provider/model quality, native credential refresh, managed configurations and
-CLI-specific retention remain unverified.
+Automated regression tests use fixtures for requests and credentials.
+Provider/model quality, native credential refresh, managed configurations and
+provider-side retention require separate verification.
 
 Historical 2026-09-06 Ollama development runs rejected Qwen2.5-Coder 0.5B,
 Qwen2.5-Coder 1.5B and Qwen2.5 0.5B under their frozen CPU/deadline conditions.

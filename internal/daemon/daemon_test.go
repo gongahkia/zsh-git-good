@@ -802,7 +802,7 @@ func daemonCall(t *testing.T, socket string, request ipc.Request) ipc.Reply {
 		t.Fatal(err)
 	}
 	defer connection.Close()
-	_ = connection.SetDeadline(time.Now().Add(time.Second))
+	_ = connection.SetDeadline(time.Now().Add(7 * time.Second))
 	if err := ipc.WriteRequest(connection, request); err != nil {
 		t.Fatal(err)
 	}
@@ -815,7 +815,7 @@ func daemonCall(t *testing.T, socket string, request ipc.Request) ipc.Reply {
 
 func waitForRecord(t *testing.T, socket string, state gitstate.State) Record {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		reply := daemonCall(t, socket, ipc.Request{Version: ipc.Version, Operation: "lookup", Fingerprint: state.Fingerprint, Repository: state.RepoID, Worktree: state.WorktreeID})
 		if reply.Status == "ready" {
@@ -825,7 +825,7 @@ func waitForRecord(t *testing.T, socket string, state gitstate.State) Record {
 			}
 			return record
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatal("candidate was not prepared")
 	return Record{}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -122,19 +123,7 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 				return err
 			}
 		}
-		if bytes.Equal(snapshot.Data, content) {
-			fmt.Fprintln(output, "Preferences already match.")
-			return nil
-		}
-		store, err := editStore()
-		if err != nil {
-			return err
-		}
-		journal, err := store.Apply("setup customize", []edit.Change{change})
-		if err != nil {
-			return err
-		}
-		return printSetupChange(output, *jsonOutput, journal, store.Dir, map[string]any{"preferences": snapshot.Path, "repairs": repairs})
+		return savePreferences(output, *jsonOutput, "setup customize", change, map[string]any{"preferences": snapshot.Path, "repairs": repairs})
 	}
 	manager, err := lifecycleManager()
 	if err != nil {
@@ -276,6 +265,26 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 		fmt.Fprintln(output, "Open a new Zsh session to load your integration. Use config show or setup --wizard (customize action) to tune preferences.")
 	}
 	return errors.Join(postErrors...)
+}
+
+func savePreferences(output io.Writer, jsonOutput bool, operation string, change edit.Change, report map[string]any) error {
+	if bytes.Equal(change.Before.Data, change.Data) {
+		if jsonOutput {
+			report["changed"] = false
+			return json.NewEncoder(output).Encode(report)
+		}
+		fmt.Fprintln(output, "Preferences already match.")
+		return nil
+	}
+	store, err := editStore()
+	if err != nil {
+		return err
+	}
+	journal, err := store.Apply(operation, []edit.Change{change})
+	if err != nil {
+		return err
+	}
+	return printSetupChange(output, jsonOutput, journal, store.Dir, report)
 }
 
 func printSetupChange(output io.Writer, asJSON bool, journal edit.Journal, directory string, report map[string]any) error {

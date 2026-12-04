@@ -6,6 +6,12 @@
 
 On `precmd`, the plugin starts `zsh-git-good daemon serve --observe "$PWD"` in the background when the daemon is absent. Startup is never awaited. The autosuggestion strategy is asynchronous on supported autosuggestions/Zsh versions. Its helper invocation parses a bounded buffer, obtains the current index-tree identity with Git plumbing, then performs a short bounded local Unix-socket lookup. A cache miss, daemon startup, stale state, no staged content, conflict, or unsupported command yields immediately. The helper never requests generation from this path.
 
+The first interactive `precmd` also establishes repository scope. In per-repository
+mode the shell prompts on first encountering a Git common directory, so linked
+worktrees share one decision. The helper and daemon check that decision before
+serving suggestions, and the daemon checks it before generation. Provider
+context grants are checked independently.
+
 The cycle widget increments per-shell selection state and invokes autosuggestions' ordinary asynchronous fetch path with `--no-start`; it cannot launch a daemon or generate work. A `precmd` reset makes the first candidate primary after normal stage/unstage commands return to the prompt. Candidate selection is modulo the deterministic candidate count and wraps after the last candidate.
 
 The shell carries the fingerprint with a Git suggestion and strips it before
@@ -101,7 +107,9 @@ prompts, bounded stdout, discarded stderr, private temporary working directories
 and CLI-specific tool/session restrictions. Native credential stores stay under
 the CLI's control. A deadline or withdrawn grant/current-state proof terminates
 the process group; decoding and grounding still run before publication. OpenCode
-requires the v2 CLI and uses its standalone/in-memory session path. See
+requires the v2 CLI and uses standalone mode with an in-memory database by
+default. The optional native database makes OpenCode's saved login available
+and retains an archived session. See
 [PROVIDERS.md](PROVIDERS.md) for compatibility and authentication limits.
 
 The OpenAI transport is an explicit exception to local-only inference, not a

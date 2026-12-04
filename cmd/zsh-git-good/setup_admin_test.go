@@ -7,9 +7,39 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gongahkia/zsh-git-good/internal/config"
 )
+
+func TestSetupRuntimeSelectsInstalledCLIWithoutLaunchingOrGrantingIt(t *testing.T) {
+	dir, _ := adminFixture(t)
+	executable := filepath.Join(dir, "claude")
+	marker := filepath.Join(dir, "launched")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\ntouch \""+marker+"\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	args := []string{"setup", "runtime", "claude-code", "--json"}
+	output, err := captureCommandOutput(func() error { return run(args) })
+	if err != nil {
+		t.Fatalf("setup runtime: %s %v", output, err)
+	}
+	settings, err := config.Load()
+	if err != nil || settings.Provider != "claude-code" || settings.ProviderExecutable != executable || settings.ProviderModel != "" || settings.ProviderTimeout != 30*time.Second {
+		t.Fatalf("settings = %+v, err = %v", settings, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("setup launched the CLI: %v", err)
+	}
+	if _, err := os.Stat(os.Getenv("ZSH_GIT_GOOD_DATA_DIR")); !os.IsNotExist(err) {
+		t.Fatalf("setup wrote runtime grants or data: %v", err)
+	}
+	output, err = captureCommandOutput(func() error { return run(args) })
+	if err != nil || !strings.Contains(output, `"changed":false`) {
+		t.Fatalf("repeat setup: %s %v", output, err)
+	}
+}
 
 func adminFixture(t *testing.T) (string, []string) {
 	t.Helper()

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gongahkia/zsh-git-good/internal/control"
@@ -52,7 +55,7 @@ func controlCommand(operation string, arguments []string) error {
 		}
 		ctx, cancel := gitstate.WithTimeout()
 		defer cancel()
-		state, err := gitstate.Snapshot(ctx, cwd)
+		state, err := gitstate.RepositoryIdentity(ctx, cwd)
 		if err != nil {
 			return fmt.Errorf("repository identity is unavailable: %w", err)
 		}
@@ -73,7 +76,7 @@ func controlCommand(operation string, arguments []string) error {
 		if err == nil {
 			// Persisted controls are independently enforced at lookup, even
 			// if this best-effort notification misses an old/stopped daemon.
-			_, _ = call(ipc.Request{Version: ipc.Version, Operation: "controls_changed"}, 100*time.Millisecond)
+			notifyControlsChanged()
 		}
 	}
 	if err != nil {
@@ -84,7 +87,7 @@ func controlCommand(operation string, arguments []string) error {
 		decision = control.Decision{Status: "disabled", Scope: "session"}
 	}
 	if *jsonOutput {
-		return printJSON(map[string]any{"decision": decision, "repository_id": id, "path": path, "global": state.Global, "repository_rule": state.Repositories[id]})
+		return printJSON(map[string]any{"decision": decision, "repository_id": id, "repository_mode": state.RepositoryMode, "path": path, "global": state.Global, "repository_rule": state.Repositories[id]})
 	}
 	scope := "global"
 	if *repository {
@@ -98,5 +101,108 @@ func controlCommand(operation string, arguments []string) error {
 		fmt.Printf(" until %s", decision.Until.Local().Format(time.RFC3339))
 	}
 	fmt.Println()
+	if state.RepositoryMode != "" {
+		fmt.Println("Repository mode:", state.RepositoryMode)
+	}
 	return nil
+}
+
+func controlScope(arguments []string) error {
+	if len(arguments) != 1 {
+		return errors.New("usage: zsh-git-good control scope {all|ask}")
+	}
+	path, err := control.Path()
+	if err != nil {
+		return err
+	}
+	state, err := control.SetRepositoryMode(path, arguments[0], false)
+	if err != nil {
+		return err
+	}
+	notifyControlsChanged()
+	fmt.Println("Repository mode:", state.RepositoryMode)
+	return nil
+}
+
+func notifyControlsChanged() {
+	_, _ = call(ipc.Request{Version: ipc.Version, Operation: "controls_changed"}, 100*time.Millisecond)
+}
+
+func controlPrompt(arguments []string, input io.Reader, output, status io.Writer) error {
+	flags, cwdFlag, _ := commonFlags("control prompt")
+	if err := flags.Parse(arguments); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("usage: zsh-git-good control prompt [--cwd directory]")
+	}
+	path, err := control.Path()
+	if err != nil {
+		return err
+	}
+	state, err := control.Load(path)
+	if err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(input)
+	if state.RepositoryMode == "" {
+		mode, err := promptChoice(scanner, output, "Enable zsh-git-good suggestions in (1) all Git repositories or (2) ask once per repository [1/2, default 2]: ", map[string]string{
+			"1": control.AllRepositories, "all": control.AllRepositories,
+			"2": control.AskRepositories, "ask": control.AskRepositories, "": control.AskRepositories,
+		})
+		if err != nil {
+			return err
+		}
+		state, err = control.SetRepositoryMode(path, mode, true)
+		if err != nil {
+			return err
+		}
+		notifyControlsChanged()
+	}
+	if state.RepositoryMode != control.AskRepositories || state.Check("", time.Now()).Status != "enabled" {
+		fmt.Fprintln(status, "ready")
+		return nil
+	}
+	cwd, err := resolveCWD(*cwdFlag)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := gitstate.WithTimeout()
+	defer cancel()
+	repo, err := gitstate.RepositoryIdentity(ctx, cwd)
+	if err != nil {
+		return err
+	}
+	if repo.RepoID == "" {
+		fmt.Fprintln(status, "outside")
+		return nil
+	}
+	if state.Check(repo.RepoID, time.Now()).Status == "approval_required" {
+		answer, err := promptChoice(scanner, output, fmt.Sprintf("Enable zsh-git-good commit suggestions for %q? [y/N]: ", repo.Root), map[string]string{
+			"y": "yes", "yes": "yes", "n": "no", "no": "no", "": "no",
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := control.DecideRepository(path, repo.RepoID, answer == "yes"); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintln(status, "ready")
+	return nil
+}
+
+func promptChoice(scanner *bufio.Scanner, output io.Writer, prompt string, choices map[string]string) (string, error) {
+	for {
+		fmt.Fprint(output, prompt)
+		if !scanner.Scan() {
+			if err := scanner.Err(); err != nil {
+				return "", err
+			}
+			return "", errors.New("repository choice skipped")
+		}
+		if choice, ok := choices[strings.ToLower(strings.TrimSpace(scanner.Text()))]; ok {
+			return choice, nil
+		}
+	}
 }
