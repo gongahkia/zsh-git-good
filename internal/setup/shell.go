@@ -14,7 +14,12 @@ import (
 	"time"
 )
 
-const PluginContract = "4"
+const PluginContract = "5"
+
+const (
+	shellCommandTimeout = 5 * time.Second
+	activationTimeout   = 20 * time.Second
+)
 
 type boundedBuffer struct {
 	data  bytes.Buffer
@@ -35,8 +40,8 @@ func (buffer *boundedBuffer) Write(data []byte) (int, error) {
 
 // runShell bounds both output and lifetime, including subprocesses left behind
 // by startup scripts. Inputs are positional arguments, never interpolated code.
-func runShell(ctx context.Context, environment []string, arguments ...string) ([]byte, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+func runShell(ctx context.Context, timeout time.Duration, environment []string, arguments ...string) ([]byte, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "zsh", arguments...)
 	cmd.Env = environment
@@ -62,7 +67,7 @@ func ShellFile(ctx context.Context, override string, environment []string) (stri
 		return filepath.Abs(override)
 	}
 	script := `builtin print -rn -- $'\0ZGG_SHELL_FILE\0'"${ZDOTDIR:-$HOME}/.zshrc"$'\0'`
-	output, stderr, err := runShell(ctx, environment, "-c", script)
+	output, stderr, err := runShell(ctx, shellCommandTimeout, environment, "-c", script)
 	if err != nil {
 		return "", fmt.Errorf("discover Zsh startup location: %s: %w", stderr, err)
 	}
@@ -114,8 +119,13 @@ builtin print -rn -- $'ZGG_END\0'`
 	if login {
 		mode = "-lic"
 	}
-	output, stderr, err := runShell(ctx, environment, mode, script)
+	// These checks run the user's full startup, including shell managers,
+	// completions, and login scripts.
+	output, stderr, err := runShell(ctx, activationTimeout, environment, mode, script)
 	result := ShellReport{Login: login, Stderr: stderr, Bindings: map[string]string{}, PreviousBindings: map[string]string{}}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return result, fmt.Errorf("interactive Zsh activation check timed out (login=%t): %w", login, context.DeadlineExceeded)
+	}
 	fields := bytes.Split(output, []byte{0})
 	for index, field := range fields {
 		if string(field) != "ZGG_PROBE" {

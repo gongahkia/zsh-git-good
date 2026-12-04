@@ -61,6 +61,10 @@ func TestInteractiveProbesObserveActualPluginAndStrictBrokenConfigFallback(t *te
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte(rc), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Login initialization can exceed the deadline for short shell commands.
+	if err := os.WriteFile(filepath.Join(dir, ".zlogin"), []byte("sleep 5.25\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, login := range []bool{false, true} {
 		report, err := Probe(context.Background(), login, shellEnvironment(t, dir))
 		if err != nil || !report.Loaded || !report.DependencyLoaded || !report.Async || report.PluginContract != PluginContract || len(report.Strategies) == 0 || report.Strategies[0] != "git-good" || report.CycleBinding != "^X^G" {
@@ -99,7 +103,7 @@ func TestShellStartupOutputIsBounded(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".zshenv"), []byte("repeat 10000 print -r -- startup-noise-startup-noise\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	output, _, err := runShell(context.Background(), environment, "-c", "print done")
+	output, _, err := runShell(context.Background(), shellCommandTimeout, environment, "-c", "print done")
 	if err == nil || len(output) > 64<<10 {
 		t.Fatalf("unbounded shell startup output: %d %v", len(output), err)
 	}

@@ -160,7 +160,7 @@ func PrepareForEvaluation(ctx context.Context, settings config.Settings, cwd, ca
 	}
 	server := New(settings, "", cacheDir)
 	defer server.Close()
-	reply := server.observeWithContext(ctx, cwd, false)
+	reply := server.observeWithContext(ctx, cwd, false, "")
 	if reply.Status != "pending" && reply.Status != "ready" {
 		return Record{}, fmt.Errorf("evaluation observation %s: %s", reply.Status, reply.Error)
 	}
@@ -351,7 +351,7 @@ func (server *Server) handle(connection net.Conn) {
 	var reply ipc.Reply
 	switch request.Operation {
 	case "observe":
-		reply = server.observe(request.CWD)
+		reply = server.observeWithContext(server.lifetime, request.CWD, true, request.Fingerprint)
 	case "lookup":
 		reply = server.lookup(request)
 	case "diagnose":
@@ -391,10 +391,10 @@ func (server *Server) handle(connection net.Conn) {
 }
 
 func (server *Server) observe(cwd string) ipc.Reply {
-	return server.observeWithContext(server.lifetime, cwd, true)
+	return server.observeWithContext(server.lifetime, cwd, true, "")
 }
 
-func (server *Server) observeWithContext(parent context.Context, cwd string, refreshProvider bool) ipc.Reply {
+func (server *Server) observeWithContext(parent context.Context, cwd string, refreshProvider bool, expectedFingerprint string) ipc.Reply {
 	select {
 	case <-server.stop:
 		return ipc.Reply{Version: ipc.Version, Status: "stopping"}
@@ -418,6 +418,9 @@ func (server *Server) observeWithContext(parent context.Context, cwd string, ref
 	}
 	if state.Availability != gitstate.Ready {
 		return server.noteObserve(ipc.Reply{Version: ipc.Version, Status: string(state.Availability), Error: state.Reason})
+	}
+	if expectedFingerprint != "" && state.Fingerprint != expectedFingerprint {
+		return server.noteObserve(ipc.Reply{Version: ipc.Version, Status: "stale"})
 	}
 	if decision := server.controlReply(state.RepoID); decision != nil {
 		return server.noteObserve(*decision)
@@ -931,7 +934,11 @@ func (server *Server) lookup(request ipc.Request) ipc.Reply {
 		}
 	}
 	if !found {
-		return ipc.Reply{Version: ipc.Version, Status: "pending"}
+		server.mu.Lock()
+		_, preparing := server.jobs[request.Fingerprint]
+		failure := server.failures[request.Fingerprint]
+		server.mu.Unlock()
+		return ipc.Reply{Version: ipc.Version, Status: "pending", Preparing: preparing, Error: failure}
 	}
 	if record.Repository != request.Repository || record.Worktree != request.Worktree {
 		return ipc.Reply{Version: ipc.Version, Status: "stale"}

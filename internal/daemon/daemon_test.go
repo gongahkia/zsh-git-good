@@ -191,8 +191,19 @@ func TestSlowLocalModelPublishesFallbackAndKeepsDisplayedCandidateValid(t *testi
 	server.provider, server.fallback = gatedLocalProvider{proceed}, provider.Deterministic{}
 	repository := daemonRepository(t, "preview.txt")
 	state := daemonSnapshot(t, repository)
-	if reply := server.observeWithContext(ctx, repository, false); reply.Status != "pending" {
+	if reply := server.observeWithContext(ctx, repository, false, strings.Repeat("f", 64)); reply.Status != "stale" {
+		t.Fatalf("an observation with an outdated fingerprint should yield: %+v", reply)
+	}
+	if reply := server.observeWithContext(ctx, repository, false, state.Fingerprint); reply.Status != "pending" {
 		t.Fatalf("observe: %+v", reply)
+	}
+	lookup := ipc.Request{Fingerprint: state.Fingerprint, Repository: state.RepoID, Worktree: state.WorktreeID}
+	if reply := server.lookup(lookup); reply.Status != "pending" || !reply.Preparing {
+		t.Fatalf("lookup should report preparation before the first candidate: %+v", reply)
+	}
+	lookup.Fingerprint = strings.Repeat("f", 64)
+	if reply := server.lookup(lookup); reply.Status != "pending" || reply.Preparing {
+		t.Fatalf("an unrelated cache miss should not report preparation: %+v", reply)
 	}
 	preview := waitForRecord(t, socket, state)
 	if preview.Provider.Name != "deterministic" || preview.Provider.Settings["fallback_from"] != "ollama" || !server.pending(state.Fingerprint) {

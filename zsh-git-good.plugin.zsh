@@ -12,7 +12,7 @@ if (( ${+_ZSH_GIT_GOOD_LOADED} )); then
   return 0
 fi
 typeset -g _ZSH_GIT_GOOD_LOADED=1
-typeset -g ZSH_GIT_GOOD_PLUGIN_CONTRACT=4
+typeset -g ZSH_GIT_GOOD_PLUGIN_CONTRACT=5
 
 typeset -g ZSH_GIT_GOOD_CYCLE=${ZSH_GIT_GOOD_CYCLE:-0}
 if (( ! ${+ZSH_GIT_GOOD_CYCLE_KEYBINDING} )); then
@@ -41,12 +41,68 @@ _zsh_autosuggest_strategy_git-good() {
   _zsh_git_good_maybe_commit "$1" || return 0
   local -a arguments
   arguments=(suggest --cwd "$PWD" --buffer "$1" --cycle "${ZSH_GIT_GOOD_CYCLE:-0}")
-  (( ${funcstack[(Ie)_zsh_autosuggest_fetch_suggestion]} )) && arguments+=(--shell-token)
+  if (( ${funcstack[(Ie)_zsh_autosuggest_fetch_suggestion]} )); then
+    arguments+=(--shell-token)
+    [[ ${_ZSH_GIT_GOOD_SPINNER_ENABLED:-0} == 1 ]] && arguments+=(--show-pending)
+  fi
   [[ ${ZSH_GIT_GOOD_CYCLING:-0} == 1 ]] && arguments+=(--no-start)
   local result
   result="$(command zsh-git-good "${arguments[@]}" 2>/dev/null)" || return 0
   [[ $result == "$1"* ]] || return 0
   typeset -g suggestion="$result"
+}
+
+_zsh_git_good_spinner_stop() {
+  if [[ -n ${_ZSH_GIT_GOOD_SPINNER_FD:-} ]]; then
+    zle -F "$_ZSH_GIT_GOOD_SPINNER_FD" 2>/dev/null || true
+    builtin exec {_ZSH_GIT_GOOD_SPINNER_FD}<&-
+  fi
+  if [[ -n ${_ZSH_GIT_GOOD_SPINNER_GLYPH:-} && ${POSTDISPLAY:-} == "$_ZSH_GIT_GOOD_SPINNER_GLYPH" ]]; then
+    POSTDISPLAY=''
+  fi
+  unset _ZSH_GIT_GOOD_SPINNER_FD _ZSH_GIT_GOOD_SPINNER_GLYPH _ZSH_GIT_GOOD_SPINNER_STEP
+  unset _ZSH_GIT_GOOD_SPINNER_BUFFER _ZSH_GIT_GOOD_SPINNER_CWD _ZSH_GIT_GOOD_SPINNER_FINGERPRINT
+}
+
+_zsh_git_good_spinner_frame() {
+  # Single-column ASCII rolling line, inspired by Rattles.
+  local -a frames=('/' '-' '\' '|' '\' '-')
+  local step=$(( ${_ZSH_GIT_GOOD_SPINNER_STEP:-0} % ${#frames} + 1 ))
+  typeset -g _ZSH_GIT_GOOD_SPINNER_STEP=$step
+  typeset -g _ZSH_GIT_GOOD_SPINNER_GLYPH="${frames[$step]}"
+  POSTDISPLAY="$_ZSH_GIT_GOOD_SPINNER_GLYPH"
+}
+
+_zsh_git_good_spinner_response() {
+  emulate -L zsh
+  [[ $1 == "${_ZSH_GIT_GOOD_SPINNER_FD:-}" ]] || return 0
+  if [[ $BUFFER != "$_ZSH_GIT_GOOD_SPINNER_BUFFER" || $PWD != "$_ZSH_GIT_GOOD_SPINNER_CWD" ||
+        $CURSOR != ${#BUFFER} || ${ZSH_GIT_GOOD_DISABLED:-0} == 1 ]] ||
+     (( ${+_ZSH_AUTOSUGGEST_DISABLED} )); then
+    _zsh_autosuggest_highlight_reset
+    _zsh_git_good_spinner_stop
+    _zsh_autosuggest_highlight_apply
+    zle -R
+    return 0
+  fi
+  local update
+  _zsh_autosuggest_highlight_reset
+  if ! IFS='' read -r -u "$1" update; then
+    _zsh_git_good_spinner_stop
+    local ZSH_GIT_GOOD_CYCLING=1
+    _zsh_autosuggest_fetch
+  elif [[ $update == loading ]]; then
+    _zsh_git_good_spinner_frame
+  else
+    local fingerprint=$_ZSH_GIT_GOOD_SPINNER_FINGERPRINT
+    _zsh_git_good_spinner_stop
+    if [[ $update == "$BUFFER"*$'\x1f'"$fingerprint" ]]; then
+      zle autosuggest-suggest -- "$update"
+      return 0
+    fi
+  fi
+  _zsh_autosuggest_highlight_apply
+  zle -R
 }
 
 # The autosuggestions subprocess returns only text. Carry the exact staged
@@ -55,7 +111,27 @@ _zsh_git_good_autosuggest_suggest() {
   emulate -L zsh
   setopt extendedglob
   local value=$1 fingerprint=${1##*$'\x1f'}
+  _zsh_git_good_spinner_stop
   unset _ZSH_GIT_GOOD_RENDERED
+  if [[ $value == *$'\x1f'loading:* ]]; then
+    POSTDISPLAY=''
+    if [[ ${fingerprint#loading:} == [0-9a-f]## && ${#fingerprint} == 72 &&
+          $value == "$BUFFER"$'\x1f'"$fingerprint" && $CURSOR == ${#BUFFER} &&
+          ${_ZSH_GIT_GOOD_SPINNER_ENABLED:-0} == 1 ]] && zle; then
+      typeset -g _ZSH_GIT_GOOD_SPINNER_BUFFER="$BUFFER" _ZSH_GIT_GOOD_SPINNER_CWD="$PWD"
+      typeset -g _ZSH_GIT_GOOD_SPINNER_FINGERPRINT="${fingerprint#loading:}"
+      builtin exec {_ZSH_GIT_GOOD_SPINNER_FD}< <(
+        command zsh-git-good suggest --cwd "$PWD" --buffer "$BUFFER" --no-start --shell-token \
+          --follow-pending "${fingerprint#loading:}" 2>/dev/null
+      )
+      if zle -F -w "$_ZSH_GIT_GOOD_SPINNER_FD" _zsh_git_good_spinner_response; then
+        _zsh_git_good_spinner_frame
+      else
+        _zsh_git_good_spinner_stop
+      fi
+    fi
+    return 0
+  fi
   if [[ $value == *$'\x1f'* && ${#fingerprint} == 64 && $fingerprint == [0-9a-f]## ]]; then
     local rendered=${value%$'\x1f'*}
     if [[ -n $BUFFER && $rendered == "$BUFFER"* ]]; then
@@ -69,6 +145,10 @@ _zsh_git_good_autosuggest_suggest() {
 }
 
 _zsh_git_good_check_visible() {
+  if [[ -n ${_ZSH_GIT_GOOD_SPINNER_GLYPH:-} && $POSTDISPLAY == "$_ZSH_GIT_GOOD_SPINNER_GLYPH" ]]; then
+    POSTDISPLAY=''
+    return 1
+  fi
   [[ -n ${_ZSH_GIT_GOOD_RENDERED:-} && -n ${POSTDISPLAY:-} ]] || return 0
   local rendered=${_ZSH_GIT_GOOD_RENDERED%$'\x1f'*} verified
   if [[ ${ZSH_GIT_GOOD_DISABLED:-0} != 1 && "$BUFFER$POSTDISPLAY" == "$rendered" ]]; then
@@ -94,6 +174,13 @@ _zsh_git_good_autosuggest_partial_accept() {
   _zsh_git_good_original_partial_accept "$@"
 }
 
+_zsh_git_good_autosuggest_modify() {
+  if [[ -n ${_ZSH_GIT_GOOD_SPINNER_FD:-} ]]; then
+    _zsh_git_good_spinner_stop
+  fi
+  _zsh_git_good_original_modify "$@"
+}
+
 _zsh_git_good_autosuggest_execute() {
   _zsh_git_good_check_visible || return 0
   _zsh_git_good_original_execute "$@"
@@ -101,10 +188,11 @@ _zsh_git_good_autosuggest_execute() {
 
 _zsh_git_good_autosuggest_hooks() {
   local action upstream wrapper saved
-  for action in suggest accept partial_accept execute; do
+  for action in suggest accept partial_accept execute modify; do
     upstream="_zsh_autosuggest_$action"
     wrapper="_zsh_git_good_autosuggest_$action"
     saved="_zsh_git_good_original_$action"
+    (( ${+functions[$upstream]} )) || continue
     if [[ $1 == install ]]; then
       functions -c "$upstream" "$saved"
       functions -c "$wrapper" "$upstream"
@@ -261,11 +349,75 @@ _zsh_git_good_bind_cycle() {
   done
 }
 
+zsh_git_good_bindings() {
+  emulate -L zsh
+  local mode=${1:-report} cycle=${_ZSH_GIT_GOOD_CYCLE_KEY:-none}
+  local line listing widget handler keymap binding previous
+  local -a accept_keys warnings
+  zmodload -i zsh/zleparameter || return 1
+  listing="$(builtin bindkey -M main)" || return 1
+  for line in "${(@f)listing}"; do
+    widget=${line##* }
+    [[ -n $widget ]] || continue
+    handler=${widgets[$widget]-}
+    if [[ $widget == autosuggest-accept && $handler == user:_zsh_autosuggest_widget_accept ]] ||
+       [[ $handler == user:_zsh_autosuggest_bound_* &&
+          ${functions[${handler#user:}]-} == *'_zsh_autosuggest_widget_accept '* ]]; then
+      accept_keys+=("${line% *} ($widget)")
+    fi
+  done
+  if (( ${#accept_keys} == 0 )); then
+    warnings+=("No autosuggestions accept key recognized in the main keymap. Use bindkey -M main to inspect it.")
+  elif [[ $mode != --warnings ]]; then
+    print -r -- "Accept (main): ${(j:, :)accept_keys}"
+  fi
+
+  if [[ $cycle == none ]]; then
+    if [[ ${ZSH_GIT_GOOD_CYCLE_KEYBINDING:-none} == auto ]]; then
+      warnings+=("No automatic cycle shortcut is free in every configured keymap.")
+    elif [[ $mode != --warnings ]]; then
+      print -r -- 'Cycle: disabled'
+    fi
+  else
+    for keymap in "${ZSH_GIT_GOOD_CYCLE_KEYMAPS[@]}" main; do
+      binding="$(builtin bindkey -M "$keymap" "$cycle" 2>/dev/null)" || continue
+      widget=${binding##* }
+      if [[ $widget != zsh-git-good-cycle ]]; then
+        warnings+=("Cycle key $cycle in $keymap runs $widget. Choose another zsh.cycle_keybinding or check later bindkey commands.")
+      elif [[ $mode != --warnings ]]; then
+        print -r -- "Cycle ($keymap): $cycle"
+      fi
+      previous=${_ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS[$keymap]-}
+      if [[ -n $previous && $previous != undefined-key && $previous != zsh-git-good-cycle ]]; then
+        warnings+=("Cycle key $cycle in $keymap replaced $previous. Set zsh.cycle_keybinding to auto to choose a free shortcut.")
+      fi
+    done
+  fi
+  for line in "${warnings[@]}"; do
+    print -r -- "zsh-git-good: $line"
+  done
+}
+
+_zsh_git_good_warn_bindings() {
+  add-zsh-hook -d precmd _zsh_git_good_warn_bindings
+  if [[ -o interactive && -t 2 && ${ZSH_GIT_GOOD_DISABLED:-0} != 1 ]]; then
+    zsh_git_good_bindings --warnings >&2 || true
+  fi
+  return 0
+}
+
 zsh_git_good_unload() {
   emulate -L zsh
   autoload -Uz add-zsh-hook
   add-zsh-hook -d precmd _zsh_git_good_observe
+  add-zsh-hook -d precmd _zsh_git_good_warn_bindings
   add-zsh-hook -d preexec _zsh_git_good_activity_preexec
+  if [[ ${_ZSH_GIT_GOOD_SPINNER_ENABLED:-0} == 1 ]]; then
+    _zsh_git_good_spinner_stop
+    add-zle-hook-widget -d line-finish _zsh_git_good_spinner_stop
+    zle -D _zsh_git_good_spinner_response 2>/dev/null
+    unset _ZSH_GIT_GOOD_SPINNER_ENABLED
+  fi
   ZSH_AUTOSUGGEST_STRATEGY=(${ZSH_AUTOSUGGEST_STRATEGY:#git-good})
   if (( ${+_ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS} )); then
     local keymap
@@ -282,11 +434,22 @@ zsh_git_good_unload() {
   unset ZSH_GIT_GOOD_ACTIVITY_CLASS ZSH_GIT_GOOD_ACTIVITY_STARTED ZSH_GIT_GOOD_ACTIVITY_GIT_COMMIT ZSH_GIT_GOOD_LEARNING_COMMIT
   unfunction _zsh_git_good_maybe_commit _zsh_autosuggest_strategy_git-good _zsh_git_good_activity_classify _zsh_git_good_activity_emit _zsh_git_good_activity_preexec _zsh_git_good_learning_prepare _zsh_git_good_learning_commit _zsh_git_good_activity_finish _zsh_git_good_activity_git_state _zsh_git_good_observe _zsh_git_good_commit_context _zsh_git_good_cycle_widget _zsh_git_good_bind_cycle
   unfunction _zsh_git_good_autosuggest_hooks _zsh_git_good_autosuggest_suggest _zsh_git_good_autosuggest_accept _zsh_git_good_autosuggest_partial_accept _zsh_git_good_autosuggest_execute _zsh_git_good_check_visible
+  unfunction _zsh_git_good_autosuggest_modify
+  unfunction zsh_git_good_bindings _zsh_git_good_warn_bindings
+  unfunction _zsh_git_good_spinner_stop _zsh_git_good_spinner_frame _zsh_git_good_spinner_response
 }
 
 ZSH_AUTOSUGGEST_STRATEGY=(git-good "${ZSH_AUTOSUGGEST_STRATEGY[@]}")
 _zsh_git_good_autosuggest_hooks install
 autoload -Uz add-zsh-hook
+add-zsh-hook precmd _zsh_git_good_warn_bindings
 add-zsh-hook precmd _zsh_git_good_observe
 add-zsh-hook preexec _zsh_git_good_activity_preexec
 _zsh_git_good_bind_cycle
+if [[ -o interactive ]] &&
+   { (( ${+functions[add-zle-hook-widget]} )) || autoload -Uz +X add-zle-hook-widget 2>/dev/null; }; then
+  zle -N _zsh_git_good_spinner_response
+  if add-zle-hook-widget line-finish _zsh_git_good_spinner_stop; then
+    typeset -g _ZSH_GIT_GOOD_SPINNER_ENABLED=1
+  fi
+fi

@@ -37,11 +37,15 @@ You review and execute the commit yourself. The default `auto` provider tries
 an installed local Ollama text model and can prepare a deterministic fallback
 while the model is still working. Ordinary use needs no model, API key, or account.
 
-Run `zsh-git-good setup runtime codex` or `zsh-git-good setup runtime claude-code`
-to reuse an installed CLI and its login. For OpenCode 2, use
-`zsh-git-good setup runtime opencode --model provider/model` with an available
-model ID. Each CLI requires its own staged-context grant before generation.
-See [provider configuration and examples](docs/PROVIDERS.md).
+Explicit providers include `ollama`, `openai`, `anthropic`,
+`openai-compatible`, `codex`, `claude-code`, and `opencode`, including
+`opencode/big-pickle`. API keys come from environment variables; harnesses use
+native CLI authentication. Remote providers require separate context grants.
+
+Reasoning uses the lowest mapped setting where supported. Big Pickle uses its
+native setting; a lower-effort control has not been verified. Live authenticated
+provider compatibility remains unverified. See [provider configuration and
+examples](docs/PROVIDERS.md) for setup, fallback controls, and limitations.
 
 ## Contents
 
@@ -279,11 +283,6 @@ observations pick up generation preferences.
 
 ### Pause, repair, and recover
 
-At the first interactive prompt after loading the plugin, choose **all Git
-repositories** or **ask once per repository**. Per-repository mode remembers
-both answers, including across linked worktrees and new shells. Change the
-mode with `zsh-git-good control scope all` or `zsh-git-good control scope ask`.
-
 ```zsh
 zsh-git-good disable --repo --cwd .
 zsh-git-good enable --repo --cwd .
@@ -298,9 +297,7 @@ zsh-git-good undo <transaction-id>
 zsh-git-good daemon stop
 ```
 
-Disable, enable, and snooze apply globally when `--repo` is omitted. With
-per-repository prompts enabled, `enable --repo` also approves the current
-repository. Doctor
+Disable, enable, and snooze apply globally when `--repo` is omitted. Doctor
 reports exact actions; `--check` verifies real normal/login shell startup, and
 `--fix` makes supported repairs with backups. It preserves ambiguous shell
 blocks, conflicting later edits, and unowned artifacts for manual review.

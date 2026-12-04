@@ -109,8 +109,14 @@ command git -C "$root" init -q -b main declined
 zpty -w dogfood-pty "cd \"$root/declined\""
 zpty -w dogfood-pty "source \"$autosuggestions\""
 zpty -w dogfood-pty 'typeset -ga ZSH_AUTOSUGGEST_STRATEGY=(history)'
+zpty -w dogfood-pty 'bindkey -M emacs "^Xg" forward-char; ZSH_GIT_GOOD_CYCLE_KEYBINDING="^Xg"'
+zpty -w dogfood-pty 'autoload -Uz +X add-zle-hook-widget'
 zpty -w dogfood-pty "source \"$prefix/share/zsh-git-good/zsh-git-good.plugin.zsh\""
 pty_read_until 'ask once per repository'
+[[ $REPLY == *'Cycle key ^Xg in emacs replaced forward-char'* ]] || {
+  print -u2 -- 'the first interactive prompt did not report the occupied cycle key'
+  exit 1
+}
 zpty -w dogfood-pty '2'
 pty_read_until '? [y/N]: '
 zpty -w dogfood-pty 'n'
@@ -119,6 +125,8 @@ pty_read_until 'zsh-git-good-pty> '
 zpty -w dogfood-pty "cd \"$repo\""
 pty_read_until '? [y/N]: '
 zpty -w dogfood-pty 'y'
+zpty -w dogfood-pty '[[ ${_ZSH_GIT_GOOD_SPINNER_ENABLED:-0} == 1 ]] && print -r -- __"SPINNER_HOOK_READY"__'
+pty_read_until '__SPINNER_HOOK_READY__'
 zpty -w dogfood-pty "capture_buffer() { print -r -- \"\$BUFFER\" > \"$root/accepted\"; }; zle -N capture_buffer; bindkey -e; bindkey '^Y' capture_buffer"
 zpty -w dogfood-pty 'marker=__PTY_; marker+=READY__; print -r -- "$marker"'
 pty_read_until '__PTY_READY__'

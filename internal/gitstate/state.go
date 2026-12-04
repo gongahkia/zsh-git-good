@@ -24,7 +24,7 @@ const (
 	ContextVersion   = "v3"
 	GroundingVersion = "v1"
 	PolicyVersion    = "v2-preferences"
-	GeneratorVersion = "v7-change-evidence-provider-" + config.ProviderPromptVersion + "-context-" + ContextVersion + "-grounding-" + GroundingVersion + "-policy-" + PolicyVersion
+	GeneratorVersion = "v8-change-evidence-provider-" + config.ProviderPromptVersion + "-context-" + ContextVersion + "-grounding-" + GroundingVersion + "-policy-" + PolicyVersion
 )
 
 const (

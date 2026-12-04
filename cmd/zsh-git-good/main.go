@@ -251,6 +251,8 @@ func suggest(arguments []string) error {
 	cycle := flags.Int("cycle", 0, "candidate index")
 	noStart := flags.Bool("no-start", false, "do not start a daemon")
 	shellToken := flags.Bool("shell-token", false, "append the staged fingerprint for the Zsh renderer")
+	showPending := flags.Bool("show-pending", false, "include a loading token for the Zsh renderer")
+	follow := flags.String("follow-pending", "", "stream updates for this staged fingerprint without starting generation")
 	verify := flags.String("verify", "", "revalidate a rendered Zsh suggestion token without starting the daemon")
 	if err := flags.Parse(arguments); err != nil {
 		return err
@@ -264,8 +266,13 @@ func suggest(arguments []string) error {
 			return suggestStatus(*jsonOutput, "malformed")
 		}
 	}
-	if _, supported := command.Parse(*buffer, len(*buffer)); !supported {
+	message, supported := command.Parse(*buffer, len(*buffer))
+	if !supported {
 		return suggestStatus(*jsonOutput, "unsupported_command")
+	}
+	mayShowLoading := *shellToken && *showPending && !*noStart && !*jsonOutput && *verify == "" && message.Prefix == ""
+	if *follow != "" && (!*shellToken || !*noStart || *jsonOutput || *verify != "" || message.Prefix != "") {
+		return nil
 	}
 	if decision, err := clientControl(""); err != nil || decision.Status != "enabled" {
 		return suggestStatus(*jsonOutput, decision.Status)
@@ -295,13 +302,38 @@ func suggest(arguments []string) error {
 	if decision, err := clientControl(state.RepoID); err != nil || decision.Status != "enabled" {
 		return suggestStatus(*jsonOutput, decision.Status)
 	}
-	reply, err := call(ipc.Request{Version: ipc.Version, Operation: "lookup", Fingerprint: state.Fingerprint, Repository: state.RepoID, Worktree: state.WorktreeID}, 20*time.Millisecond)
-	if err != nil {
-		if !*noStart && fingerprint == "" {
-			_ = ensureDaemon(cwd)
-			return suggestStatus(*jsonOutput, "daemon_starting")
+	request := ipc.Request{Version: ipc.Version, Operation: "lookup", Fingerprint: state.Fingerprint, Repository: state.RepoID, Worktree: state.WorktreeID}
+	var reply ipc.Reply
+	if *follow != "" {
+		if *follow != state.Fingerprint {
+			return nil
 		}
-		return suggestStatus(*jsonOutput, "daemon_unavailable")
+		reply = followSuggestion(request, cwd, os.Stdout)
+		if reply.Status != "ready" {
+			return nil
+		}
+		currentContext, cancel := gitstate.WithTimeout()
+		current, err := gitstate.Snapshot(currentContext, cwd)
+		cancel()
+		if err != nil || current.Fingerprint != state.Fingerprint {
+			return nil
+		}
+	} else {
+		reply, err = call(request, 20*time.Millisecond)
+		if err != nil {
+			if !*noStart && fingerprint == "" {
+				started := ensureDaemon(cwd) == nil
+				if mayShowLoading && started {
+					fmt.Print(*buffer, tokenSeparator, "loading:", state.Fingerprint)
+				}
+				return suggestStatus(*jsonOutput, "daemon_starting")
+			}
+			return suggestStatus(*jsonOutput, "daemon_unavailable")
+		}
+		if mayShowLoading && reply.Status == "pending" && reply.Error == "" {
+			fmt.Print(*buffer, tokenSeparator, "loading:", state.Fingerprint)
+			return nil
+		}
 	}
 	if reply.Status != "ready" {
 		return suggestStatus(*jsonOutput, reply.Status)
@@ -328,6 +360,9 @@ func suggest(arguments []string) error {
 		if *shellToken {
 			fmt.Print(tokenSeparator, state.Fingerprint)
 		}
+		if *follow != "" {
+			fmt.Println()
+		}
 	}
 	if !ok {
 		return suggestStatus(*jsonOutput, "constrained_no_match")
@@ -336,6 +371,39 @@ func suggest(arguments []string) error {
 		return printJSON(map[string]string{"status": "ready", "suggestion": suggestion})
 	}
 	return nil
+}
+
+// Follow the identity captured by the initial lookup. If the prompt's
+// observation left no worker, request one observation of that exact state.
+func followSuggestion(request ipc.Request, cwd string, output io.Writer) ipc.Reply {
+	clock := time.NewTicker(140 * time.Millisecond)
+	defer clock.Stop()
+	started := time.Now()
+	seenJob, requested := false, false
+	for time.Since(started) < 2*time.Minute {
+		reply, err := call(request, 75*time.Millisecond)
+		switch {
+		case err == nil && reply.Status == "ready":
+			return reply
+		case err == nil && (reply.Status != "pending" || reply.Error != ""):
+			return ipc.Reply{}
+		case err == nil && reply.Preparing:
+			seenJob = true
+		case seenJob || time.Since(started) > 6*time.Second:
+			return ipc.Reply{}
+		case err == nil && !requested && time.Since(started) >= 280*time.Millisecond:
+			requested = true
+			observation, err := call(ipc.Request{Version: ipc.Version, Operation: "observe", CWD: cwd, Fingerprint: request.Fingerprint}, 35*time.Millisecond)
+			if err == nil && observation.Status != "pending" && observation.Status != "ready" {
+				return ipc.Reply{}
+			}
+		}
+		if _, err := fmt.Fprintln(output, "loading"); err != nil {
+			return ipc.Reply{}
+		}
+		<-clock.C
+	}
+	return ipc.Reply{}
 }
 
 func suggestStatus(jsonOutput bool, status string) error {

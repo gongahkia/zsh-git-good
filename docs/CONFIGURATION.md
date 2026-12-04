@@ -93,6 +93,11 @@ Cycling defaults to `auto`, which checks for a free shortcut in both `emacs` and
 `ZSH_GIT_GOOD_CYCLE_KEYMAPS=(viins)` before sourcing overrides the setting.
 Unloading restores each original binding. Re-sourcing is idempotent.
 
+Run `zsh_git_good_bindings` in your current Zsh session to see the effective
+accept and cycle shortcuts. The plugin reports conflicts it finds at the first
+prompt. Run the command again after changing bindings. Accept keys use Zsh
+notation, so `^@` is the usual Ctrl+Space sequence.
+
 Use `status --cwd /path/to/worktree --json` for a repository-specific quiet-state
 explanation alongside global daemon counts. `--buffer 'git commit -m prefix'`
 also diagnoses unsupported commands and prefixes without prepared matches.

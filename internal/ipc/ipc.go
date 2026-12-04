@@ -29,10 +29,11 @@ type Request struct {
 }
 
 type Reply struct {
-	Version int    `json:"version"`
-	Status  string `json:"status"`
-	Error   string `json:"error,omitempty"`
-	Payload []byte `json:"payload,omitempty"`
+	Version   int    `json:"version"`
+	Status    string `json:"status"`
+	Error     string `json:"error,omitempty"`
+	Payload   []byte `json:"payload,omitempty"`
+	Preparing bool   `json:"preparing,omitempty"`
 }
 
 func WriteRequest(writer io.Writer, request Request) error {

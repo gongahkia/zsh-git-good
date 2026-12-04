@@ -88,7 +88,7 @@ source "$3"
 [[ ${ZSH_AUTOSUGGEST_STRATEGY[1]} == git-good ]]
 command "$1" version --json >/dev/null
 zsh_git_good_unload`
-	if output, diagnostics, err := runShell(ctx, nil, "-dfc", script, "zsh", installation.Binary, installation.Autosuggestions, installation.Plugin); err != nil {
+	if output, diagnostics, err := runShell(ctx, shellCommandTimeout, nil, "-dfc", script, "zsh", installation.Binary, installation.Autosuggestions, installation.Plugin); err != nil {
 		return fmt.Errorf("installation check failed: %s %s: %w", strings.TrimSpace(string(output)), diagnostics, err)
 	}
 	return nil

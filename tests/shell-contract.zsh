@@ -21,6 +21,17 @@ before_vi=$(bindkey -M viins '^Xg')
 source "$project/zsh-git-good.plugin.zsh"
 source "$project/zsh-git-good.plugin.zsh"
 [[ ${#${(M)ZSH_AUTOSUGGEST_STRATEGY:#git-good}} == 1 ]]
+bindkey -e
+bindkey -M main '^@' autosuggest-accept
+_zsh_autosuggest_bind_widgets
+bindings=$(zsh_git_good_bindings)
+[[ $bindings == *'"^@" (autosuggest-accept)'* && $bindings == *'"^F" (forward-char)'* ]]
+[[ $bindings == *'Cycle (main): ^Xg'* ]]
+_ZSH_GIT_GOOD_SPINNER_GLYPH='/'
+POSTDISPLAY='/'
+! _zsh_git_good_check_visible
+[[ -z $POSTDISPLAY ]]
+_zsh_git_good_spinner_stop
 # An executable fixture catches `command` invocations, which bypass functions.
 for buffer in 'echo hi' 'ls' 'gitstatus' 'g' ''; do
   suggestion=''
@@ -36,6 +47,14 @@ for buffer in 'git commit -m ' $' \tgit\tcommit -m ' 'command git commit -m ' 'g
 done
 [[ $(bindkey -M emacs '^Xg') == *zsh-git-good-cycle ]]
 [[ $(bindkey -M viins '^Xg') == *zsh-git-good-cycle ]]
+bindkey -M viins '^Xg' forward-char
+[[ $(zsh_git_good_bindings --warnings) == *'Cycle key ^Xg in viins runs forward-char'* ]]
+bindkey -M viins '^Xg' zsh-git-good-cycle
+bindkey -N zgg-test-empty
+bindkey -A zgg-test-empty main
+[[ $(zsh_git_good_bindings --warnings) == *'No autosuggestions accept key recognized in the main keymap'* ]]
+bindkey -A emacs main
+bindkey -D zgg-test-empty
 zsh_git_good_unload
 [[ $(bindkey -M emacs '^Xg') == "$before_emacs" ]]
 [[ $(bindkey -M viins '^Xg') == "$before_vi" ]]
@@ -47,6 +66,11 @@ source "$project/zsh-git-good.plugin.zsh"
 [[ $(bindkey -M emacs '^X^G') == *' forward-char' ]]
 [[ $(bindkey -M viins '^Xj') == *' zsh-git-good-cycle' ]]
 zsh_git_good_unload
+ZSH_GIT_GOOD_CYCLE_KEYBINDING='^X^G'
+source "$project/zsh-git-good.plugin.zsh"
+[[ $(zsh_git_good_bindings --warnings) == *'Cycle key ^X^G in emacs replaced forward-char'* ]]
+zsh_git_good_unload
+[[ $(bindkey -M emacs '^X^G') == *' forward-char' ]]
 # Reload and disabled cycling must also unload cleanly.
 ZSH_GIT_GOOD_CYCLE_KEYBINDING=none
 source "$project/zsh-git-good.plugin.zsh"
