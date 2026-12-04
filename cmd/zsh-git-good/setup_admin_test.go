@@ -119,7 +119,7 @@ func TestAdminInstallTuneRemoveAndRestore(t *testing.T) {
 
 func TestInteractiveCustomizationCancelsWithoutWritingThenSavesReviewedChoices(t *testing.T) {
 	_, _ = adminFixture(t)
-	answers := []string{"customize", "deterministic", "2", "72", "sentence", "none", "^Xh", "false", "no", "no"}
+	answers := []string{"customize", "deterministic", "dots", "plain", "", "2", "72", "none", "^Xh", "false", "no", "no"}
 	var output bytes.Buffer
 	if err := setupAdmin("wizard", nil, strings.NewReader(strings.Join(answers, "\n")+"\n"), &output); err == nil {
 		t.Fatal("unapproved wizard applied changes")
@@ -132,8 +132,41 @@ func TestInteractiveCustomizationCancelsWithoutWritingThenSavesReviewedChoices(t
 		t.Fatal(err)
 	}
 	settings, err := config.Load()
-	if err != nil || settings.CandidateCount != 2 || settings.MessageCaps != "sentence" || settings.MessageLineLength != 72 || settings.ScopeMode != "none" || settings.CycleKeybinding != "^Xh" || settings.LearningEnabled {
+	if err != nil || settings.CandidateCount != 2 || settings.MessageConvention != config.ConventionPlain || settings.MessageCaps != "sentence" ||
+		settings.MessageLineLength != 72 || settings.ScopeMode != "none" || settings.CycleKeybinding != "^Xh" || settings.LearningEnabled || settings.Rattle != "dots" {
 		t.Fatalf("reviewed choices not saved: %+v %v", settings, err)
+	}
+}
+
+func TestFirstInteractiveInstallChoosesProviderModelRattleAndMessageStyle(t *testing.T) {
+	for _, choice := range []struct {
+		provider, answers, model, keyEnv, rattle, convention, caps string
+	}{
+		{"codex", "codex\n\nbraille\nplain\n\n", "", "", "braille", "plain", "sentence"},
+		{"openai", "openai\ngpt-fixture\nCUSTOM_OPENAI_KEY\ndots\ntype-only\nlower\n", "gpt-fixture", "CUSTOM_OPENAI_KEY", "dots", "type-only", "lower"},
+		{"ollama", "ollama\nqwen2.5-coder:0.5b\nnone\n\n\n", "qwen2.5-coder:0.5b", "", "none", "conventional", "lower"},
+	} {
+		t.Run(choice.provider, func(t *testing.T) {
+			_, args := adminFixture(t)
+			t.Setenv("CUSTOM_OPENAI_KEY", "synthetic-secret")
+			args = append(args[2:len(args)-1], "--noninteractive=false")
+			var output bytes.Buffer
+			if err := setupAdmin("install", args, strings.NewReader(choice.answers), &output); err != nil {
+				t.Fatalf("install: %s: %v", output.String(), err)
+			}
+			settings, err := config.Load()
+			if err != nil || settings.Provider != choice.provider || settings.ProviderModel != choice.model || settings.ProviderKeyEnv != choice.keyEnv ||
+				settings.Rattle != choice.rattle || settings.MessageConvention != choice.convention || settings.MessageCaps != choice.caps {
+				t.Fatalf("first-install choices not saved: %+v %v", settings, err)
+			}
+			if choice.provider == "codex" && settings.ProviderTimeout != 30*time.Second {
+				t.Fatalf("Codex timeout = %v", settings.ProviderTimeout)
+			}
+			content, err := os.ReadFile(config.Path())
+			if err != nil || bytes.Contains(content, []byte("synthetic-secret")) || strings.Contains(output.String(), "synthetic-secret") {
+				t.Fatalf("installer did not keep credentials out of config and output: %v", err)
+			}
+		})
 	}
 }
 

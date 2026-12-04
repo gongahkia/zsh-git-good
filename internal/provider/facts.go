@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gongahkia/zsh-git-good/internal/candidate"
+	"github.com/gongahkia/zsh-git-good/internal/config"
 	"github.com/gongahkia/zsh-git-good/internal/repoctx"
 )
 
@@ -120,7 +121,7 @@ func factualCandidates(evidence []repoctx.Evidence, patch string, baseline []Can
 				value.Subject += fmt.Sprintf(" and %d more files", len(primary)-2)
 			}
 		}
-		if messageLength(value) <= 120 {
+		if len(value.FormatSubject(config.ConventionConventional)) <= 120 {
 			add(value)
 		}
 	}

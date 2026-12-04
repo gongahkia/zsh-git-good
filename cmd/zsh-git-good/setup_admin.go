@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -45,6 +47,17 @@ func lifecycleManager() (lifecycle.Manager, error) {
 	return lifecycle.Manager{DataDir: dir, History: store}, err
 }
 
+func setupHasTerminal(input io.Reader, output io.Writer) bool {
+	stdin, stdinOK := input.(*os.File)
+	stdout, stdoutOK := output.(*os.File)
+	if !stdinOK || !stdoutOK {
+		return false
+	}
+	check := exec.Command("/bin/sh", "-c", "test -t 0 && test -t 1")
+	check.Stdin, check.Stdout = stdin, stdout
+	return check.Run() == nil
+}
+
 func setupAdmin(operation string, arguments []string, input io.Reader, output io.Writer) error {
 	flags, _, jsonOutput := commonFlags("setup " + operation)
 	prefix := flags.String("prefix", "", "installation prefix (default ~/.local)")
@@ -69,7 +82,8 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 		return errors.New("use --noninteractive with --json, or run the interactive wizard without --json")
 	}
 	wizard := newWizard(input, output)
-	if !*noninteractive {
+	wizardAction := operation == "wizard" && !*noninteractive
+	if wizardAction {
 		choice, err := wizard.ask("Action: install, customize, repair, disable, remove", "install", []string{"install", "customize", "repair", "disable", "remove"})
 		if err != nil {
 			return err
@@ -102,7 +116,45 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 	if err != nil {
 		return fmt.Errorf("preferences need repair; run config repair or setup repair: %w", err)
 	}
-	if !*noninteractive {
+	firstInstall := false
+	if operation == "install" && !wizardAction && !*jsonOutput {
+		explicitMode := false
+		flags.Visit(func(option *flag.Flag) {
+			if option.Name == "noninteractive" {
+				explicitMode = true
+			}
+		})
+		if !*noninteractive || (!explicitMode && setupHasTerminal(input, output)) {
+			data, err := runtimepath.DataPath()
+			if err != nil {
+				return err
+			}
+			_, err = os.Lstat((lifecycle.Manager{DataDir: data}).ManifestPath())
+			firstInstall = os.IsNotExist(err)
+		}
+	}
+	if firstInstall {
+		explicitProvider := false
+		for key := range values {
+			if strings.HasPrefix(key, "provider.") {
+				explicitProvider = true
+				break
+			}
+		}
+		if !explicitProvider {
+			if _, err := wizard.providerPreferences(settings, values, false); err != nil {
+				return err
+			}
+		}
+		if _, explicitRattle := values["zsh.rattle"]; !explicitRattle {
+			if err := wizard.rattlePreference(settings, values); err != nil {
+				return err
+			}
+		}
+		if err := wizard.messagePreferences(settings, values); err != nil {
+			return err
+		}
+	} else if !*noninteractive {
 		if err := wizard.preferences(settings, values); err != nil {
 			return err
 		}
@@ -160,7 +212,7 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 	if *dependency == "" && previousErr == nil {
 		*dependency = previous.Autosuggestions
 	}
-	if *dependency == "" && !*noninteractive {
+	if *dependency == "" && (firstInstall || !*noninteractive) {
 		*dependency, err = wizard.ask("Path to installed zsh-autosuggestions.zsh", "", nil)
 		if err != nil {
 			return err
@@ -206,7 +258,7 @@ func setupAdmin(operation string, arguments []string, input io.Reader, output io
 			return errors.New("plugin source unavailable; pass --source <built-checkout-or-extracted-release>")
 		}
 	}
-	if !*noninteractive {
+	if !*noninteractive && !firstInstall {
 		fmt.Fprintf(output, "Install prefix: %s\nDependency: %s\n", *prefix, *dependency)
 		if err := wizard.review(snapshot.Path, *shellFile, values); err != nil {
 			return err

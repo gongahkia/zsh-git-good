@@ -49,10 +49,15 @@ func (wizard wizard) ask(prompt, fallback string, choices []string) (string, err
 	}
 }
 
-func (wizard wizard) preferences(settings config.Settings, values preferenceFlags) error {
-	provider, err := wizard.ask("Primary provider: auto (local Ollama), ollama, openai, anthropic, openai-compatible, codex, claude-code, opencode", settings.Provider, []string{"auto", "ollama", "openai", "anthropic", "openai-compatible", "codex", "claude-code", "opencode", "deterministic", "deterministic-baseline"})
+func (wizard wizard) providerPreferences(settings config.Settings, values preferenceFlags, full bool) (string, error) {
+	fmt.Fprintln(wizard.output, "Choose how to generate commit suggestions")
+	fmt.Fprintln(wizard.output, "  Local model      auto (discover Ollama), ollama (choose a model)")
+	fmt.Fprintln(wizard.output, "  Installed agent  codex, claude-code, opencode")
+	fmt.Fprintln(wizard.output, "  API key          openai, anthropic, openai-compatible")
+	fmt.Fprintln(wizard.output, "  Offline          deterministic, deterministic-baseline")
+	provider, err := wizard.ask("Provider", settings.Provider, []string{"auto", "ollama", "opencode", "codex", "claude-code", "openai", "anthropic", "openai-compatible", "deterministic", "deterministic-baseline"})
 	if err != nil {
-		return err
+		return "", err
 	}
 	values["provider.name"] = provider
 	if provider != "openai-compatible" {
@@ -60,6 +65,7 @@ func (wizard wizard) preferences(settings config.Settings, values preferenceFlag
 	}
 	if provider != settings.Provider {
 		values["provider.api_key_env"], values["provider.executable"] = "", ""
+		values["provider.reasoning_effort"] = "lowest"
 		if settings.OpenCodeNativeAuth {
 			values["provider.opencode_native_auth"] = "false"
 		}
@@ -68,39 +74,127 @@ func (wizard wizard) preferences(settings config.Settings, values preferenceFlag
 		values["provider.model"] = ""
 	}
 	if provider != "auto" && provider != "deterministic" && provider != "deterministic-baseline" {
-		prompt, defaultModel := "Model identifier (already installed for Ollama)", settings.ProviderModel
-		if provider == "codex" || provider == "claude-code" {
+		prompt, defaultModel := "Model identifier", settings.ProviderModel
+		if provider != settings.Provider {
+			defaultModel = ""
+		}
+		optional := provider == "codex" || provider == "claude-code"
+		switch provider {
+		case "ollama":
+			prompt = "Installed Ollama model (for example qwen2.5-coder:0.5b)"
+		case "opencode":
+			prompt = "OpenCode model (provider/model)"
+		case "codex", "claude-code":
 			prompt = "Model identifier (blank uses the CLI default)"
-			if provider != settings.Provider {
-				defaultModel = ""
+		}
+		for {
+			model, err := wizard.ask(prompt, defaultModel, nil)
+			if err != nil {
+				return "", err
 			}
+			if model != "" || optional {
+				values["provider.model"] = model
+				break
+			}
+			fmt.Fprintln(wizard.output, "Enter a model identifier.")
 		}
-		model, err := wizard.ask(prompt, defaultModel, nil)
-		if err != nil {
-			return err
+		timeout := settings.ProviderTimeout.String()
+		if provider != settings.Provider && config.HarnessCommand(provider) != "" {
+			timeout = "30s"
 		}
-		values["provider.model"] = model
-		timeout, err := wizard.ask("Warm generation timeout, 1s..1m", settings.ProviderTimeout.String(), nil)
-		if err != nil {
-			return err
+		if full {
+			timeout, err = wizard.ask("Warm generation timeout, 1s..1m", timeout, nil)
+			if err != nil {
+				return "", err
+			}
 		}
 		values["provider.timeout"] = timeout
-		values["provider.reasoning_effort"] = "lowest"
 		if provider == "openai-compatible" {
-			baseURL, err := wizard.ask("Compatible API base URL (HTTPS)", settings.ProviderBaseURL, nil)
+			baseURL, err := wizard.ask("Compatible API base URL (HTTPS or loopback HTTP)", settings.ProviderBaseURL, nil)
 			if err != nil {
-				return err
+				return "", err
 			}
 			values["provider.base_url"] = baseURL
-			keyEnv, err := wizard.ask("API key environment variable name", "OPENAI_API_KEY", nil)
+		}
+		switch provider {
+		case "openai", "anthropic", "openai-compatible":
+			keyEnv := "OPENAI_API_KEY"
+			if provider == "anthropic" {
+				keyEnv = "ANTHROPIC_API_KEY"
+			}
+			if provider == settings.Provider && settings.ProviderKeyEnv != "" {
+				keyEnv = settings.ProviderKeyEnv
+			}
+			keyEnv, err := wizard.ask("Environment variable holding the API key (name only)", keyEnv, nil)
 			if err != nil {
-				return err
+				return "", err
 			}
 			values["provider.api_key_env"] = keyEnv
+		case "opencode":
+			fallback := "no"
+			if settings.OpenCodeNativeAuth {
+				fallback = "yes"
+			}
+			native, err := wizard.ask("Reuse OpenCode's saved login (OpenCode archives prompts and responses)", fallback, []string{"yes", "no"})
+			if err != nil {
+				return "", err
+			}
+			values["provider.opencode_native_auth"] = strconv.FormatBool(native == "yes")
 		}
 		if provider != "ollama" {
-			fmt.Fprintln(wizard.output, "Remote providers and harnesses require a separate provider-specific cloud context grant and existing credentials/login; setup grants no data access.")
+			fmt.Fprintf(wizard.output, "After setup, you can authorize %s to receive redacted staged changes with\n  zsh-git-good cloud grant %s --classes staged_diff --confirm\n", provider, provider)
 		}
+	}
+	return provider, nil
+}
+
+func (wizard wizard) rattlePreference(settings config.Settings, values preferenceFlags) error {
+	choices := config.RattleOptions()
+	rattle, err := wizard.ask("Loading rattle ("+strings.Join(choices, ", ")+")", settings.Rattle, choices)
+	if err == nil {
+		values["zsh.rattle"] = rattle
+	}
+	return err
+}
+
+func (wizard wizard) messagePreferences(settings config.Settings, values preferenceFlags) error {
+	convention, explicit := values["commit.convention"]
+	if !explicit {
+		fmt.Fprintln(wizard.output, "Choose a commit message format")
+		fmt.Fprintln(wizard.output, "  conventional  fix(parser): handle empty input")
+		fmt.Fprintln(wizard.output, "  type-only     fix: handle empty input")
+		fmt.Fprintln(wizard.output, "  plain         Handle empty input")
+		var err error
+		convention, err = wizard.ask("Commit message format", settings.MessageConvention, config.ConventionOptions())
+		if err != nil {
+			return err
+		}
+		values["commit.convention"] = convention
+	}
+	if _, explicit := values["commit.capitalization"]; explicit {
+		return nil
+	}
+	capitalization := settings.MessageCaps
+	if convention == config.ConventionPlain && settings.MessageConvention != config.ConventionPlain {
+		capitalization = "sentence"
+	}
+	choice, err := wizard.ask("Subject capitalization (lower: handle empty input, sentence: Handle empty input)", capitalization, []string{"lower", "sentence"})
+	if err == nil {
+		values["commit.capitalization"] = choice
+	}
+	return err
+}
+
+func (wizard wizard) preferences(settings config.Settings, values preferenceFlags) error {
+	provider, err := wizard.providerPreferences(settings, values, true)
+	if err != nil {
+		return err
+	}
+	if err := wizard.rattlePreference(settings, values); err != nil {
+		return err
+	}
+	if err := wizard.messagePreferences(settings, values); err != nil {
+		return err
 	}
 	questions := []struct {
 		prompt, key, fallback string
@@ -108,7 +202,6 @@ func (wizard wizard) preferences(settings config.Settings, values preferenceFlag
 	}{
 		{"Maximum candidate count, 1..3", "suggestions.candidate_count", strconv.Itoa(settings.CandidateCount), []string{"1", "2", "3"}},
 		{"Maximum complete subject line, 16..160 bytes", "commit.line_length", strconv.Itoa(settings.MessageLineLength), nil},
-		{"Subject capitalization", "commit.capitalization", settings.MessageCaps, []string{"lower", "sentence"}},
 		{"Scopes: auto or none", "commit.scope_mode", settings.ScopeMode, []string{"auto", "none"}},
 		{"Cycle key binding (auto for a free shortcut, Zsh notation, or none)", "zsh.cycle_keybinding", settings.CycleKeybinding, nil},
 		{"Use local commit-style learning", "learning.enabled", strconv.FormatBool(settings.LearningEnabled), []string{"true", "false"}},

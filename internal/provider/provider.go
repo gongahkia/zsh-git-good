@@ -122,6 +122,21 @@ func (value Candidate) Valid() bool {
 }
 
 func (response Response) ToCandidates() ([]candidate.Candidate, error) {
+	return response.ToCandidatesWithConvention(config.ConventionConventional)
+}
+
+func (value Candidate) FormatSubject(convention string) string {
+	if convention == config.ConventionPlain {
+		return value.Subject
+	}
+	prefix := value.Type
+	if convention != config.ConventionTypeOnly && value.Scope != "" {
+		prefix += "(" + value.Scope + ")"
+	}
+	return prefix + ": " + value.Subject
+}
+
+func (response Response) ToCandidatesWithConvention(convention string) ([]candidate.Candidate, error) {
 	if len(response.Candidates) == 0 || len(response.Candidates) > candidate.MaxCandidates {
 		return nil, errors.New("provider returned an invalid candidate count")
 	}
@@ -130,12 +145,7 @@ func (response Response) ToCandidates() ([]candidate.Candidate, error) {
 		if !structured.Valid() {
 			return nil, errors.New("provider returned an invalid structured candidate")
 		}
-		message := structured.Type
-		if structured.Scope != "" {
-			message += "(" + structured.Scope + ")"
-		}
-		message += ": " + structured.Subject
-		value := candidate.Candidate{Message: message, Rank: rank}
+		value := candidate.Candidate{Message: structured.FormatSubject(convention), Rank: rank}
 		if !candidate.Valid(value) {
 			return nil, errors.New("provider returned an unsafe candidate message")
 		}

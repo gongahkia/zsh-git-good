@@ -22,7 +22,7 @@ type Entry struct {
 }
 
 var repositoryDefaults = []Entry{
-	{Key: "commit.convention", Type: "string", Default: "conventional"},
+	{Key: "commit.convention", Type: "string", Default: ConventionConventional},
 	{Key: "commit.types", Type: "string array", Default: []string{}},
 	{Key: "commit.scopes", Type: "string array", Default: []string{}},
 	{Key: "commit.scope_paths", Type: "string array", Default: []string{}},

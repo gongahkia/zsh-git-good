@@ -414,16 +414,19 @@ func suggestStatus(jsonOutput bool, status string) error {
 }
 
 func configCommand(arguments []string) error {
-	if len(arguments) != 1 || (arguments[0] != "cycle-keybinding" && arguments[0] != "cycle-keymaps") {
+	if len(arguments) != 1 || (arguments[0] != "cycle-keybinding" && arguments[0] != "cycle-keymaps" && arguments[0] != "rattle") {
 		return configurationCommand(arguments)
 	}
 	settings, err := config.Load()
 	if err != nil {
 		return err
 	}
-	if arguments[0] == "cycle-keymaps" {
+	switch arguments[0] {
+	case "rattle":
+		fmt.Println(settings.Rattle)
+	case "cycle-keymaps":
 		fmt.Println(strings.Join(settings.CycleKeymaps, "\n"))
-	} else {
+	default:
 		fmt.Println(settings.CycleKeybinding)
 	}
 	return nil

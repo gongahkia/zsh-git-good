@@ -651,7 +651,7 @@ func rankCandidates(response provider.Response, compiled repoctx.Compiled, polic
 		return nil, nil, err
 	}
 	response = provider.AdaptPreferences(response, compiled.Evidence(), repositoryPolicy)
-	values, err := response.ToCandidates()
+	values, err := response.ToCandidatesWithConvention(repositoryPolicy.Convention)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -669,9 +669,14 @@ func rankCandidates(response provider.Response, compiled repoctx.Compiled, polic
 	}
 	rankedValues := make([]candidate.Candidate, 0, len(order))
 	rankedReports := make([]grounding.Result, 0, len(order))
-	for rank, index := range order {
+	seen := make(map[string]bool, len(order))
+	for _, index := range order {
 		value := values[index]
-		value.Rank = rank
+		if seen[value.Message] {
+			continue
+		}
+		seen[value.Message] = true
+		value.Rank = len(rankedValues)
 		rankedValues = append(rankedValues, value)
 		rankedReports = append(rankedReports, reports[index])
 	}

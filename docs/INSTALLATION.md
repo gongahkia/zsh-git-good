@@ -29,6 +29,24 @@ download. The controlled live-model evaluation has a separate explicit approval
 boundary, reviewed Fedora package method, disk footprint, and cleanup choices
 in [EXECPLAN-LIVE-MODEL.md](EXECPLAN-LIVE-MODEL.md).
 
+For a guided first install with a managed `.zshrc` block, run these commands
+in a terminal:
+
+```zsh
+make build
+.build/zsh-git-good setup install --source "$PWD"
+```
+
+The installer asks for a suggestion provider, its model when applicable, a
+loading rattle, and a commit message format and capitalization. Choose
+Ollama for local inference, Codex CLI, Claude Code, or
+OpenCode for an installed agent, OpenAI, Anthropic, or an OpenAI-compatible
+endpoint for API access, or deterministic suggestions for offline use.
+API setup asks for the environment variable name. Context grants are a separate
+step described in [CLOUD.md](CLOUD.md). Pass `--noninteractive` and use
+`--set key=value` for unattended setup. Existing installs can change these
+preferences with `zsh-git-good setup --wizard` and the `customize` action.
+
 Build from a checked-out source tree, then use the local installer. It neither
 downloads a model nor edits `.zshrc`:
 

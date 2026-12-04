@@ -42,9 +42,14 @@ ambiguity = "conservative"        # conservative, quiet, visible, or hintable
 retention = "30m"                 # 1m through 24h; does not grant collection
 max_events = 256                   # 1 through 4096 per repository/worktree
 
+[commit]
+convention = "conventional"       # conventional, type-only, or plain
+capitalization = "lower"          # lower or sentence
+
 [zsh]
 cycle_keybinding = "auto"
 cycle_keymaps = ["emacs", "viins"]
+rattle = "braille"                # braille, rolling-line, dots, balloon, or none
 
 [diagnostics]
 verbose = false
@@ -55,6 +60,14 @@ candidate identity; a candidate prepared under the old settings cannot serve
 the new state. `zsh-git-good doctor --json` reports runtime and dependency
 diagnostics without printing staged source content. `zsh-git-good config
 cycle-keybinding` prints the configured cycle binding.
+
+Choose a commit format and capitalization during installation or with
+`zsh-git-good setup --wizard`. Set both preferences to use plain sentence-case
+subjects in repositories that use your global defaults.
+
+```zsh
+zsh-git-good setup customize --set commit.convention=plain --set commit.capitalization=sentence
+```
 
 ## Repository message policy
 
@@ -92,6 +105,10 @@ Cycling defaults to `auto`, which checks for a free shortcut in both `emacs` and
 `[zsh] cycle_keymaps = ["viins"]` (or include `vicmd`) to choose keymaps;
 `ZSH_GIT_GOOD_CYCLE_KEYMAPS=(viins)` before sourcing overrides the setting.
 Unloading restores each original binding. Re-sourcing is idempotent.
+
+Choose a loading rattle during installation or with `setup --wizard`.
+To change it directly, run `zsh-git-good config set zsh.rattle rolling-line`
+and start a new Zsh session. Use `none` for quiet loading.
 
 Run `zsh_git_good_bindings` in your current Zsh session to see the effective
 accept and cycle shortcuts. The plugin reports conflicts it finds at the first

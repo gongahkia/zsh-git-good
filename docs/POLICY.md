@@ -16,9 +16,16 @@ capitalization = "lower" # or "sentence"
 body = "optional"         # forbid, optional, or required
 ```
 
-The only currently supported convention is `conventional`; it keeps the
-existing candidate schema and safety floor intact. `types` and `scopes` are
-allowlists when non-empty. A scope path is a relative repository prefix mapped
+The convention controls the subject prefix.
+
+| Convention | Example |
+| --- | --- |
+| `conventional` | `fix(parser): handle empty input` |
+| `type-only` | `fix: handle empty input` |
+| `plain` | `handle empty input` |
+
+`types` and `scopes` are allowlists when non-empty and apply to all formats.
+A scope path is a relative repository prefix mapped
 to a declared scope. The longest matching rule is used per changed path; a
 candidate scope must match one of the inferred scopes when any path rule
 applies. A total candidate line longer than `line_length` is rejected.

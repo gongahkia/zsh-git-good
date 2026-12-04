@@ -27,11 +27,36 @@ _zsh_autosuggest_bind_widgets
 bindings=$(zsh_git_good_bindings)
 [[ $bindings == *'"^@" (autosuggest-accept)'* && $bindings == *'"^F" (forward-char)'* ]]
 [[ $bindings == *'Cycle (main): ^Xg'* ]]
-_ZSH_GIT_GOOD_SPINNER_GLYPH='/'
-POSTDISPLAY='/'
+_ZSH_GIT_GOOD_SPINNER_DISPLAY=' /'
+POSTDISPLAY=' /'
 ! _zsh_git_good_check_visible
 [[ -z $POSTDISPLAY ]]
 _zsh_git_good_spinner_stop
+(
+  BUFFER='git commit -m'
+  CURSOR=${#BUFFER}
+  POSTDISPLAY=" 'old message'"
+  _zsh_git_good_original_modify() {
+    BUFFER+=' '
+    CURSOR=${#BUFFER}
+    POSTDISPLAY=${POSTDISPLAY# }
+  }
+  _zsh_autosuggest_fetch() { refreshed=yes; }
+  zle() { return 0; }
+  typeset ZSH_AUTOSUGGEST_USE_ASYNC=1 _ZSH_GIT_GOOD_SPINNER_ENABLED=1
+  typeset -a _ZSH_GIT_GOOD_RATTLE_FRAMES=('⣾' '⣷')
+  refreshed=no
+  _zsh_git_good_autosuggest_modify self-insert
+  [[ $refreshed == yes ]]
+  [[ $POSTDISPLAY == ' ⣾' && -z ${_ZSH_GIT_GOOD_SPINNER_FD:-} ]]
+  ! _zsh_git_good_check_visible
+  [[ -z $POSTDISPLAY ]]
+  _zsh_git_good_spinner_stop
+  refreshed=no
+  POSTDISPLAY=" 'old message'"
+  _zsh_git_good_autosuggest_modify self-insert
+  [[ $refreshed == no ]]
+)
 # An executable fixture catches `command` invocations, which bypass functions.
 for buffer in 'echo hi' 'ls' 'gitstatus' 'g' ''; do
   suggestion=''

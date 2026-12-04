@@ -29,6 +29,20 @@ const (
 	DefaultCacheMaxAge     = 7 * 24 * time.Hour
 )
 
+func RattleOptions() []string {
+	return []string{"braille", "rolling-line", "dots", "balloon", "none"}
+}
+
+const (
+	ConventionConventional = "conventional"
+	ConventionTypeOnly     = "type-only"
+	ConventionPlain        = "plain"
+)
+
+func ConventionOptions() []string {
+	return []string{ConventionConventional, ConventionTypeOnly, ConventionPlain}
+}
+
 type Settings struct {
 	IdleTimeout         time.Duration `config:"daemon.idle_timeout"`
 	MaxRepositories     int           `config:"daemon.max_active_repositories"`
@@ -53,6 +67,7 @@ type Settings struct {
 	GroundingPolicy     string        `config:"grounding.ambiguity"`
 	ActivityRetention   time.Duration `config:"activity.retention"`
 	ActivityMaxEvents   int           `config:"activity.max_events"`
+	Rattle              string        `config:"zsh.rattle"`
 	CycleKeybinding     string        `config:"zsh.cycle_keybinding"`
 	CycleKeymaps        []string      `config:"zsh.cycle_keymaps"`
 	Verbose             bool          `config:"diagnostics.verbose"`
@@ -88,9 +103,10 @@ func Default() Settings {
 		GroundingPolicy:     "conservative",
 		ActivityRetention:   30 * time.Minute,
 		ActivityMaxEvents:   256,
+		Rattle:              "braille",
 		CycleKeybinding:     "auto",
 		CycleKeymaps:        []string{"emacs", "viins"},
-		MessageConvention:   "conventional",
+		MessageConvention:   ConventionConventional,
 		MessageTypes:        []string{},
 		MessageScopes:       []string{},
 		MessageScopePaths:   []string{},
@@ -303,6 +319,12 @@ func Parse(content []byte, path string) (settings Settings, resultErr error) {
 			return Settings{}, fmt.Errorf("invalid config %s: activity.max_events must be 1..4096", path)
 		}
 	}
+	if value, ok := values["zsh.rattle"]; ok {
+		settings.Rattle = unquote(value)
+		if !quoted(value) || !contains(RattleOptions(), settings.Rattle) {
+			return Settings{}, fmt.Errorf("invalid config %s: zsh.rattle must be one of %s", path, strings.Join(RattleOptions(), ", "))
+		}
+	}
 	if value, ok := values["zsh.cycle_keybinding"]; ok {
 		if !quoted(value) {
 			return Settings{}, fmt.Errorf("invalid config %s: zsh.cycle_keybinding must be a string", path)
@@ -378,7 +400,7 @@ type RepositoryPolicy struct {
 }
 
 func DefaultRepositoryPolicy() RepositoryPolicy {
-	return RepositoryPolicy{Source: "built-in", Version: "none", Convention: "conventional", LineLength: 120, Capitalization: "lower", Body: "optional", ScopeMode: "auto"}
+	return RepositoryPolicy{Source: "built-in", Version: "none", Convention: ConventionConventional, LineLength: 120, Capitalization: "lower", Body: "optional", ScopeMode: "auto"}
 }
 
 // LoadRepositoryPolicy accepts only message-policy settings. Repository TOML
@@ -448,8 +470,8 @@ func parseRepository(content []byte, path string, policy RepositoryPolicy) (resu
 
 func applyRepositoryValues(values map[string]string, path string, policy RepositoryPolicy) (RepositoryPolicy, error) {
 	if value, ok := values["commit.convention"]; ok {
-		if !quoted(value) || unquote(value) != "conventional" {
-			return RepositoryPolicy{}, fmt.Errorf("invalid repository config %s: commit.convention must be conventional", path)
+		if !quoted(value) || !contains(ConventionOptions(), unquote(value)) {
+			return RepositoryPolicy{}, fmt.Errorf("invalid config %s: commit.convention must be one of %s", path, strings.Join(ConventionOptions(), ", "))
 		}
 		policy.Convention = unquote(value)
 	}

@@ -102,8 +102,9 @@ func setupHelp() error {
                          [--executable /path/to/cli] [--native-auth] [--json]
        zsh-git-good setup [--check] [--demo] [--json]
 
-Wizard: guided provider/model, generation budgets, message style/scopes, count,
-key bindings, local learning and backed-up install/repair/removal choices.
+A first install in a terminal asks for a provider, model, loading rattle and
+commit message style. The full wizard also covers generation budgets, key bindings,
+local learning and backed-up install/repair/removal choices.
 
 Options: --source <built-checkout-or-release> --prefix <directory>
          --shell-file <startup-file> --autosuggestions <source-file>

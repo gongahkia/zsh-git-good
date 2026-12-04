@@ -10,7 +10,41 @@ import (
 	"github.com/gongahkia/zsh-git-good/internal/config"
 	"github.com/gongahkia/zsh-git-good/internal/grounding"
 	"github.com/gongahkia/zsh-git-good/internal/learning"
+	"github.com/gongahkia/zsh-git-good/internal/provider"
+	"github.com/gongahkia/zsh-git-good/internal/repoctx"
 )
+
+func TestRankCandidatesAppliesMessageFormatBeforeLengthChecks(t *testing.T) {
+	repo := daemonRepository(t, "parser.go")
+	compiled, err := repoctx.Compile(context.Background(), repo, daemonSnapshot(t, repo), "deterministic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := provider.Response{Candidates: []provider.Candidate{
+		{Type: "docs", Scope: "parser", Subject: "update parser notes", EvidenceIDs: []string{"metadata:staged"}},
+		{Type: "chore", Scope: "parser", Subject: "update parser notes", EvidenceIDs: []string{"metadata:staged"}},
+	}}
+	policy := config.DefaultRepositoryPolicy()
+	policy.Scopes = []string{"parser"}
+	policy.ScopePaths = []config.ScopeRule{{Path: "parser.go", Scope: "parser"}}
+	policy.Types = []string{"chore"}
+	policy.Capitalization = "sentence"
+	for _, style := range []struct {
+		convention, message string
+	}{
+		{config.ConventionConventional, "chore(parser): Update parser notes"},
+		{config.ConventionTypeOnly, "chore: Update parser notes"},
+		{config.ConventionPlain, "Update parser notes"},
+	} {
+		t.Run(style.convention, func(t *testing.T) {
+			policy.Convention, policy.LineLength = style.convention, len(style.message)
+			values, reports, err := rankCandidates(response, compiled, "conservative", policy)
+			if err != nil || len(values) != 1 || len(reports) != 1 || values[0].Message != style.message || values[0].Rank != 0 {
+				t.Fatalf("expected %q, got %+v, %+v, %v", style.message, values, reports, err)
+			}
+		})
+	}
+}
 
 func TestPreferencesReachGroundedPublishedCandidates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")

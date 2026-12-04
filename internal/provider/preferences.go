@@ -35,7 +35,8 @@ func AdaptPreferences(response Response, evidence []repoctx.Evidence, policy con
 		}
 		// Shorten a long proposal by selecting a literal staged-file fact,
 		// rather than clipping a sentence and potentially reversing its meaning.
-		if messageLength(value) > policy.LineLength || len(value.Subject) > 120 {
+		value.Subject = capitalize(value.Subject, policy.Capitalization)
+		if len(value.FormatSubject(policy.Convention)) > policy.LineLength || len(value.Subject) > 120 {
 			for _, item := range matching {
 				verb := "update"
 				switch {
@@ -49,32 +50,17 @@ func AdaptPreferences(response Response, evidence []repoctx.Evidence, policy con
 					verb = "copy"
 				}
 				short := value
-				short.Subject = verb + " " + path.Base(item.Path)
+				short.Subject = capitalize(verb+" "+path.Base(item.Path), policy.Capitalization)
 				short.EvidencePriority = 0
-				if len(short.Subject) <= 120 && messageLength(short) <= policy.LineLength {
+				if len(short.Subject) <= 120 && len(short.FormatSubject(policy.Convention)) <= policy.LineLength {
 					value = short
 					break
 				}
 			}
 		}
-		value.Subject = capitalize(value.Subject, policy.Capitalization)
-		duplicate := false
-		for _, existing := range adapted.Candidates {
-			duplicate = duplicate || (value.Type == existing.Type && value.Scope == existing.Scope && value.Subject == existing.Subject)
-		}
-		if !duplicate {
-			adapted.Candidates = append(adapted.Candidates, value)
-		}
+		adapted.Candidates = append(adapted.Candidates, value)
 	}
 	return adapted
-}
-
-func messageLength(value Candidate) int {
-	length := len(value.Type) + 2 + len(value.Subject)
-	if value.Scope != "" {
-		length += len(value.Scope) + 2
-	}
-	return length
 }
 
 func capitalize(subject, policy string) string {

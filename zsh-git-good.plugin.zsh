@@ -57,20 +57,20 @@ _zsh_git_good_spinner_stop() {
     zle -F "$_ZSH_GIT_GOOD_SPINNER_FD" 2>/dev/null || true
     builtin exec {_ZSH_GIT_GOOD_SPINNER_FD}<&-
   fi
-  if [[ -n ${_ZSH_GIT_GOOD_SPINNER_GLYPH:-} && ${POSTDISPLAY:-} == "$_ZSH_GIT_GOOD_SPINNER_GLYPH" ]]; then
+  if [[ -n ${_ZSH_GIT_GOOD_SPINNER_DISPLAY:-} && ${POSTDISPLAY:-} == "$_ZSH_GIT_GOOD_SPINNER_DISPLAY" ]]; then
     POSTDISPLAY=''
   fi
-  unset _ZSH_GIT_GOOD_SPINNER_FD _ZSH_GIT_GOOD_SPINNER_GLYPH _ZSH_GIT_GOOD_SPINNER_STEP
+  unset _ZSH_GIT_GOOD_SPINNER_FD _ZSH_GIT_GOOD_SPINNER_DISPLAY _ZSH_GIT_GOOD_SPINNER_STEP
   unset _ZSH_GIT_GOOD_SPINNER_BUFFER _ZSH_GIT_GOOD_SPINNER_CWD _ZSH_GIT_GOOD_SPINNER_FINGERPRINT
 }
 
 _zsh_git_good_spinner_frame() {
-  # Single-column ASCII rolling line, inspired by Rattles.
-  local -a frames=('/' '-' '\' '|' '\' '-')
-  local step=$(( ${_ZSH_GIT_GOOD_SPINNER_STEP:-0} % ${#frames} + 1 ))
+  (( ${#_ZSH_GIT_GOOD_RATTLE_FRAMES} )) || return 0
+  local step=$(( ${_ZSH_GIT_GOOD_SPINNER_STEP:-0} % ${#_ZSH_GIT_GOOD_RATTLE_FRAMES} + 1 ))
   typeset -g _ZSH_GIT_GOOD_SPINNER_STEP=$step
-  typeset -g _ZSH_GIT_GOOD_SPINNER_GLYPH="${frames[$step]}"
-  POSTDISPLAY="$_ZSH_GIT_GOOD_SPINNER_GLYPH"
+  # Leave the cell under the terminal cursor blank.
+  typeset -g _ZSH_GIT_GOOD_SPINNER_DISPLAY=" ${_ZSH_GIT_GOOD_RATTLE_FRAMES[$step]}"
+  POSTDISPLAY="$_ZSH_GIT_GOOD_SPINNER_DISPLAY"
 }
 
 _zsh_git_good_spinner_response() {
@@ -145,7 +145,7 @@ _zsh_git_good_autosuggest_suggest() {
 }
 
 _zsh_git_good_check_visible() {
-  if [[ -n ${_ZSH_GIT_GOOD_SPINNER_GLYPH:-} && $POSTDISPLAY == "$_ZSH_GIT_GOOD_SPINNER_GLYPH" ]]; then
+  if [[ -n ${_ZSH_GIT_GOOD_SPINNER_DISPLAY:-} && $POSTDISPLAY == "$_ZSH_GIT_GOOD_SPINNER_DISPLAY" ]]; then
     POSTDISPLAY=''
     return 1
   fi
@@ -175,10 +175,40 @@ _zsh_git_good_autosuggest_partial_accept() {
 }
 
 _zsh_git_good_autosuggest_modify() {
-  if [[ -n ${_ZSH_GIT_GOOD_SPINNER_FD:-} ]]; then
+  local previous_buffer=$BUFFER history_tail='' was_loading=0
+  if [[ -n ${_ZSH_GIT_GOOD_SPINNER_FD:-} || -n ${_ZSH_GIT_GOOD_SPINNER_DISPLAY:-} ]]; then
+    was_loading=1
     _zsh_git_good_spinner_stop
+  elif [[ -z ${_ZSH_GIT_GOOD_RENDERED:-} ]]; then
+    history_tail=$POSTDISPLAY
   fi
   _zsh_git_good_original_modify "$@"
+  local result=$?
+
+  if [[ $BUFFER != "$previous_buffer" &&
+        $CURSOR == ${#BUFFER} && ${ZSH_GIT_GOOD_DISABLED:-0} != 1 ]] &&
+     (( ! ${+_ZSH_AUTOSUGGEST_DISABLED} )); then
+    emulate -L zsh
+    local MATCH MBEGIN MEND
+    local -a match mbegin mend
+    local empty_message="^[[:blank:]]*(command[[:blank:]]+)?git[[:blank:]]+commit[[:blank:]]+(.+[[:blank:]]+)?((-[a-zA-Z]*m|--message)[[:blank:]]+|--message=)['\"]?$"
+    if [[ $BUFFER =~ $empty_message ]] && { (( was_loading )) || [[ ! $previous_buffer =~ $empty_message ]]; }; then
+      # Upstream skips the fetch while typing matching history. Start one
+      # here, then show the first frame before the helper's initial lookup.
+      if [[ -n $history_tail && $BUFFER == "$previous_buffer"* &&
+            $history_tail == "${BUFFER:${#previous_buffer}}"* ]]; then
+        _zsh_autosuggest_fetch
+      fi
+      if [[ ${_ZSH_GIT_GOOD_SPINNER_ENABLED:-0} == 1 &&
+            ( -z ${ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE:-} || ${#BUFFER} -le $ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE ) ]] &&
+         [[ ${_ZSH_GIT_GOOD_SCOPE_REQUIRED:-0} != 1 || ${_ZSH_GIT_GOOD_SCOPE_PWD:-} == "$PWD" ]] &&
+         (( ${+ZSH_AUTOSUGGEST_USE_ASYNC} )) && zle; then
+        POSTDISPLAY=''
+        _zsh_git_good_spinner_frame
+      fi
+    fi
+  fi
+  return $result
 }
 
 _zsh_git_good_autosuggest_execute() {
@@ -416,7 +446,7 @@ zsh_git_good_unload() {
     _zsh_git_good_spinner_stop
     add-zle-hook-widget -d line-finish _zsh_git_good_spinner_stop
     zle -D _zsh_git_good_spinner_response 2>/dev/null
-    unset _ZSH_GIT_GOOD_SPINNER_ENABLED
+    unset _ZSH_GIT_GOOD_SPINNER_ENABLED _ZSH_GIT_GOOD_RATTLE_FRAMES
   fi
   ZSH_AUTOSUGGEST_STRATEGY=(${ZSH_AUTOSUGGEST_STRATEGY:#git-good})
   if (( ${+_ZSH_GIT_GOOD_CYCLE_ORIGINAL_WIDGETS} )); then
@@ -451,5 +481,13 @@ if [[ -o interactive ]] &&
   zle -N _zsh_git_good_spinner_response
   if add-zle-hook-widget line-finish _zsh_git_good_spinner_stop; then
     typeset -g _ZSH_GIT_GOOD_SPINNER_ENABLED=1
+    typeset -ga _ZSH_GIT_GOOD_RATTLE_FRAMES
+    case "${ZSH_GIT_GOOD_RATTLE:-$(command zsh-git-good config rattle 2>/dev/null)}" in
+      (rolling-line) _ZSH_GIT_GOOD_RATTLE_FRAMES=('/' '-' '\' '|' '\' '-') ;;
+      (dots) _ZSH_GIT_GOOD_RATTLE_FRAMES=('.' '..' '...') ;;
+      (balloon) _ZSH_GIT_GOOD_RATTLE_FRAMES=('.' 'o' 'O' 'o') ;;
+      (none) _ZSH_GIT_GOOD_RATTLE_FRAMES=() ;;
+      (*) _ZSH_GIT_GOOD_RATTLE_FRAMES=('⣾' '⣷' '⣯' '⣟' '⡿' '⢿' '⣻' '⣽') ;;
+    esac
   fi
 fi

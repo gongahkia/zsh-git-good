@@ -103,7 +103,8 @@ func evaluate(value provider.Candidate, evidence map[string]repoctx.Evidence, co
 	if !typeValid {
 		result.UnsupportedClaims = append(result.UnsupportedClaims, "unsupported commit type")
 	}
-	subjectValid := len(value.Subject) > 0 && len(value.Subject) <= 120 && commitLength(value) <= policy.LineLength && !strings.ContainsAny(value.Subject, "\r\n")
+	subjectValid := len(value.Subject) > 0 && len(value.Subject) <= 120 &&
+		len(value.FormatSubject(policy.Convention)) <= policy.LineLength && !strings.ContainsAny(value.Subject, "\r\n")
 	result.Checks = append(result.Checks, Check{Name: "subject_format", Deterministic: true, Passed: subjectValid, Detail: "non-empty single-line subject within effective repository line length"})
 	if !subjectValid {
 		result.UnsupportedClaims = append(result.UnsupportedClaims, "invalid subject")
@@ -359,14 +360,6 @@ func stringContains(values []string, value string) bool {
 		}
 	}
 	return false
-}
-
-func commitLength(value provider.Candidate) int {
-	length := len(value.Type) + 2 + len(value.Subject)
-	if value.Scope != "" {
-		length += len(value.Scope) + 2
-	}
-	return length
 }
 
 func capitalizationValid(subject, policy string) bool {
